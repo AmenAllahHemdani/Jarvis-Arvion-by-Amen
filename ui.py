@@ -1262,6 +1262,57 @@ class SetupOverlay(QWidget):
         self.done.emit(key, or_key, self._sel_os)
 
 
+class InterviewWindow(QWidget):
+    """Always-on-top silent copilot: live transcript, translation and
+    suggested answers during a real interview call."""
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("INTERVIEW COPILOT — JARVIS")
+        self.setWindowFlags(Qt.WindowType.WindowStaysOnTopHint)
+        self.resize(460, 640)
+        self.setStyleSheet(f"background: {C.BG};")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 8, 10, 10)
+        lay.setSpacing(6)
+
+        head = QLabel("🎧  INTERVIEW COPILOT — silent mode")
+        head.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
+        head.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        lay.addWidget(head)
+
+        self._feed = QTextEdit()
+        self._feed.setReadOnly(True)
+        self._feed.setFont(QFont("Courier New", 11))
+        self._feed.setStyleSheet(
+            f"QTextEdit {{ background: {C.DARK}; color: {C.WHITE};"
+            f" border: 1px solid {C.BORDER}; border-radius: 4px;"
+            f" padding: 6px; }}")
+        lay.addWidget(self._feed, stretch=1)
+
+        hint = QLabel("white = heard  ·  cyan = translation  ·  "
+                      "green = say this")
+        hint.setFont(QFont("Courier New", 7))
+        hint.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
+        lay.addWidget(hint)
+
+    _COLORS = {"speech": "#d8f8ff", "trans": "#5ab8cc",
+               "answer": "#00ff88", "sys": "#ffcc00"}
+
+    def add(self, kind: str, text: str):
+        import html
+        color  = self._COLORS.get(kind, "#d8f8ff")
+        weight = "bold" if kind == "answer" else "normal"
+        size   = "15px" if kind == "answer" else "12px"
+        margin = "10px" if kind == "speech" else "2px"
+        self._feed.append(
+            f'<div style="color:{color}; font-weight:{weight}; '
+            f'font-size:{size}; margin-top:{margin};">'
+            f'{html.escape(text)}</div>')
+        sb = self._feed.verticalScrollBar()
+        sb.setValue(sb.maximum())
+
+
 class MainWindow(QMainWindow):
     _log_sig    = pyqtSignal(str)
     _state_sig  = pyqtSignal(str)
@@ -1270,6 +1321,8 @@ class MainWindow(QMainWindow):
     _picker_ctl = pyqtSignal(str, int)       # "move"|"choose"|"cancel", delta
     _offer_sig  = pyqtSignal(str, str)       # title, text — suggestion card
     _offer_hide = pyqtSignal()
+    _iv_ctl     = pyqtSignal(str)            # interview window: "open"|"close"
+    _iv_sig     = pyqtSignal(str, str)       # interview feed: kind, text
 
     def __init__(self, face_path: str):
         super().__init__()
@@ -1329,6 +1382,9 @@ class MainWindow(QMainWindow):
         self._badge_sig.connect(self._apply_badge)
         self._offer_sig.connect(self._show_offer)
         self._offer_hide.connect(self._hide_offer)
+        self._iv_win: InterviewWindow | None = None
+        self._iv_ctl.connect(self._interview_ctl)
+        self._iv_sig.connect(self._interview_add)
 
         self._picker    = RadialPicker(self.centralWidget())
         self._picker_cb = None
@@ -1886,6 +1942,21 @@ class MainWindow(QMainWindow):
             threading.Thread(target=self.on_text_command, args=(answer,),
                              daemon=True).start()
 
+    # ── interview copilot window ──
+
+    def _interview_ctl(self, cmd: str):
+        if cmd == "open":
+            if self._iv_win is None:
+                self._iv_win = InterviewWindow()
+            self._iv_win.show()
+            self._iv_win.raise_()
+        elif cmd == "close" and self._iv_win is not None:
+            self._iv_win.hide()
+
+    def _interview_add(self, kind: str, text: str):
+        if self._iv_win is not None:
+            self._iv_win.add(kind, text)
+
     def _apply_state(self, state: str):
         self.hud.state    = state
         self.hud.speaking = (state == "SPEAKING")
@@ -1989,6 +2060,18 @@ class JarvisUI:
 
     def hide_offer(self):
         self._win._offer_hide.emit()
+
+    # ── interview copilot window (thread-safe) ──
+
+    def interview_open(self):
+        self._win._iv_ctl.emit("open")
+
+    def interview_close(self):
+        self._win._iv_ctl.emit("close")
+
+    def interview_add(self, kind: str, text: str):
+        """kind: speech | trans | answer | sys"""
+        self._win._iv_sig.emit(kind, text)
 
     # ── radial option picker (gesture / mouse driven) ──
     def show_option_picker(self, title: str, options: list, on_done):

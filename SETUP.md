@@ -131,6 +131,7 @@ COMMAND INPUT box.
 | Offline mode | Ollama installed + `ollama_model` set |
 | "Hey Jarvis" wake word | `"wake_word": true` |
 | Gesture picker | Camera permission (`hand_landmarker.task` ships with the repo) |
+| Interview copilot (live transcription/answers in meetings) | Screen Recording permission (captures the meeting's system audio) |
 
 ---
 

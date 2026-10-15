@@ -339,6 +339,52 @@ TOOL_DECLARATIONS = [
         }
     },
     {
+        "name": "interview_prep",
+        "description": (
+            "Mock-interview PRACTICE. action 'start' (cv_file = CV file "
+            "name/path, job = the job description text, language) → returns "
+            "the CV and instructions: YOU become the interviewer, ask one "
+            "question at a time; after each user answer call action 'log' "
+            "with question, user_answer (verbatim) and improved_answer "
+            "(your corrected natural rewrite). action 'finish' saves and "
+            "opens the practice file."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action":          {"type": "STRING", "description": "start | log | finish"},
+                "cv_file":         {"type": "STRING", "description": "CV file name or path (pdf/docx/txt)"},
+                "job":             {"type": "STRING", "description": "Job title/description text"},
+                "language":        {"type": "STRING", "description": "Interview language (English/French…)"},
+                "question":        {"type": "STRING", "description": "The question asked (for log)"},
+                "user_answer":     {"type": "STRING", "description": "User's answer verbatim (for log)"},
+                "improved_answer": {"type": "STRING", "description": "Corrected, natural rewrite (for log)"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
+        "name": "interview_meet",
+        "description": (
+            "SILENT live-interview copilot for a REAL meeting/call. "
+            "action 'start' when the user says they are in the interview "
+            "now: Jarvis goes mute, a copilot window opens with live "
+            "transcript + translation + suggested answers based on the CV; "
+            "everything is saved to a file. action 'stop' when the meeting "
+            "ends. After starting, say ONE short phrase then STAY SILENT."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action":       {"type": "STRING", "description": "start | stop"},
+                "cv_file":      {"type": "STRING", "description": "CV file (only if not given before)"},
+                "job":          {"type": "STRING", "description": "Job description (optional)"},
+                "translate_to": {"type": "STRING", "description": "Translation language (default Arabic)"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
         "name": "whatsapp_chats",
         "description": (
             "READS WhatsApp (macOS app). action 'unread' — which chats have "
@@ -1066,6 +1112,24 @@ class JarvisLive:
             elif name == "whatsapp_chats":
                 from actions.whatsapp_ui import whatsapp_chats
                 r = await loop.run_in_executor(None, lambda: whatsapp_chats(parameters=args, player=self.ui))
+                result = r or "Done."
+
+            elif name == "interview_prep":
+                from actions.interview_assist import interview_prep
+                r = await loop.run_in_executor(None, lambda: interview_prep(parameters=args, player=self.ui))
+                result = r or "Done."
+
+            elif name == "interview_meet":
+                from actions.interview_assist import interview_meet
+                act = (args.get("action") or "").lower()
+                if act == "start":
+                    self.ui.muted = True          # release the mic for the copilot
+                    await asyncio.sleep(0.8)
+                r = await loop.run_in_executor(None, lambda: interview_meet(parameters=args, player=self.ui))
+                if act == "start" and not str(r).startswith("MEETING MODE ON"):
+                    self.ui.muted = False         # failed to start — restore mic
+                if act == "stop":
+                    self.ui.muted = False
                 result = r or "Done."
 
             elif name == "explain_file":

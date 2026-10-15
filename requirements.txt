@@ -26,6 +26,8 @@ pymupdf
 pytesseract                                   # needs the tesseract binary (brew install tesseract)
 pyobjc-framework-Vision; sys_platform == 'darwin'   # Apple Vision OCR
 pyobjc-framework-Quartz; sys_platform == 'darwin'
+pyobjc-framework-ApplicationServices; sys_platform == 'darwin'   # accessibility (WhatsApp UI)
+pyobjc-framework-ScreenCaptureKit; sys_platform == 'darwin'      # system-audio capture (interview copilot)
 
 # Windows-only packages (skipped automatically on macOS / Linux)
 comtypes; sys_platform == 'win32'
