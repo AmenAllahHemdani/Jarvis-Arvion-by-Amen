@@ -1263,6 +1263,93 @@ class SetupOverlay(QWidget):
         self.done.emit(key, or_key, self._sel_os)
 
 
+def _macos_float_everywhere(w: QWidget) -> None:
+    """Make a shown Qt window join ALL Spaces (incl. other apps' fullscreen
+    Spaces) and float above everything — else the overlay only exists on
+    the Space where JARVIS lives."""
+    try:
+        import ctypes
+        import objc
+        from AppKit import NSApp
+        nsview = objc.objc_object(c_void_p=ctypes.c_void_p(int(w.winId())))
+        nswin  = nsview.window()
+        # CanJoinAllSpaces (1<<0) | FullScreenAuxiliary (1<<8)
+        nswin.setCollectionBehavior_((1 << 0) | (1 << 8))
+        nswin.setLevel_(1000)                      # screen-saver level
+        NSApp.activateIgnoringOtherApps_(True)
+        nswin.makeKeyAndOrderFront_(None)
+    except Exception as e:
+        print(f"[RegionSelector] ⚠️ native float failed: {e}")
+
+
+class RegionSelector(QWidget):
+    """Fullscreen overlay: drag a rectangle to pick a screen region.
+    Calls on_done((x, y, w, h)) in GLOBAL screen coords, or None on Esc.
+    Opens on the screen where the mouse cursor currently is."""
+
+    def __init__(self, on_done):
+        super().__init__()
+        self._cb     = on_done
+        self._origin = None
+        self._rect   = QRectF()
+        self.setWindowFlags(Qt.WindowType.FramelessWindowHint
+                            | Qt.WindowType.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setCursor(Qt.CursorShape.CrossCursor)
+        from PyQt6.QtGui import QCursor
+        screen = (QApplication.screenAt(QCursor.pos())
+                  or QApplication.primaryScreen())
+        self._offset = screen.geometry().topLeft()
+        self.setGeometry(screen.geometry())
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(0, 0, 0, 90))        # dim the screen
+        if not self._rect.isNull():
+            p.setCompositionMode(
+                QPainter.CompositionMode.CompositionMode_Clear)
+            p.fillRect(self._rect, QColor(0, 0, 0, 0))      # punch a hole
+            p.setCompositionMode(
+                QPainter.CompositionMode.CompositionMode_SourceOver)
+            p.setPen(QPen(QColor(C.PRI), 2))
+            p.drawRect(self._rect)
+        p.setPen(QColor(C.WHITE))
+        p.setFont(QFont("Courier New", 13, QFont.Weight.Bold))
+        p.drawText(self.rect().adjusted(0, 24, 0, 0),
+                   Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
+                   "Drag the area for JARVIS to capture — Esc to cancel")
+
+    def mousePressEvent(self, e):
+        self._origin = e.position()
+        self._rect   = QRectF(self._origin, self._origin)
+        self.update()
+
+    def mouseMoveEvent(self, e):
+        if self._origin is not None:
+            self._rect = QRectF(self._origin, e.position()).normalized()
+            self.update()
+
+    def mouseReleaseEvent(self, e):
+        r = self._rect.normalized()
+        self.close()
+        if r.width() > 10 and r.height() > 10:
+            self._finish((int(r.x()) + self._offset.x(),
+                          int(r.y()) + self._offset.y(),
+                          int(r.width()), int(r.height())))
+        else:
+            self._finish(None)
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key.Key_Escape:
+            self.close()
+            self._finish(None)
+
+    def _finish(self, result):
+        cb, self._cb = self._cb, None
+        if cb:
+            threading.Thread(target=cb, args=(result,), daemon=True).start()
+
+
 class InterviewWindow(QWidget):
     """Always-on-top silent copilot: live transcript, translation and
     suggested answers during a real interview call."""
@@ -1324,6 +1411,7 @@ class MainWindow(QMainWindow):
     _offer_hide = pyqtSignal()
     _iv_ctl     = pyqtSignal(str)            # interview window: "open"|"close"
     _iv_sig     = pyqtSignal(str, str)       # interview feed: kind, text
+    _region_sig = pyqtSignal()               # show region selector (cb in _region_cb)
 
     def __init__(self, face_path: str):
         super().__init__()
@@ -1386,6 +1474,9 @@ class MainWindow(QMainWindow):
         self._iv_win: InterviewWindow | None = None
         self._iv_ctl.connect(self._interview_ctl)
         self._iv_sig.connect(self._interview_add)
+        self._region_cb  = None
+        self._region_win = None
+        self._region_sig.connect(self._show_region_selector)
 
         self._picker    = RadialPicker(self.centralWidget())
         self._picker_cb = None
@@ -1958,6 +2049,14 @@ class MainWindow(QMainWindow):
         if self._iv_win is not None:
             self._iv_win.add(kind, text)
 
+    def _show_region_selector(self):
+        cb, self._region_cb = self._region_cb, None
+        self._region_win = RegionSelector(cb or (lambda r: None))
+        self._region_win.show()
+        self._region_win.raise_()
+        self._region_win.activateWindow()
+        _macos_float_everywhere(self._region_win)   # visible on every Space
+
     def _apply_state(self, state: str):
         self.hud.state    = state
         self.hud.speaking = (state == "SPEAKING")
@@ -2073,6 +2172,12 @@ class JarvisUI:
     def interview_add(self, kind: str, text: str):
         """kind: speech | trans | answer | sys"""
         self._win._iv_sig.emit(kind, text)
+
+    def select_region(self, on_done):
+        """Thread-safe: fullscreen drag-select. on_done((x,y,w,h) | None)
+        is called off the UI thread."""
+        self._win._region_cb = on_done
+        self._win._region_sig.emit()
 
     # ── radial option picker (gesture / mouse driven) ──
     def show_option_picker(self, title: str, options: list, on_done):

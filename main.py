@@ -339,6 +339,29 @@ TOOL_DECLARATIONS = [
         }
     },
     {
+        "name": "auto_screenshot",
+        "description": (
+            "Screenshots, including AUTOMATED MULTI-PAGE capture. "
+            "action 'document': shoots every page of the document on screen "
+            "— the user drag-selects the area once, then Jarvis shoots, "
+            "presses next-page, shoots… (needs 'pages' — ask the user how "
+            "many if unknown). action 'capture': one screenshot, full "
+            "screen, or area=true to let the user drag-select what to shoot "
+            "(use this when you don't know where the target is)."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action":      {"type": "STRING", "description": "capture | document"},
+                "pages":       {"type": "INTEGER", "description": "Number of pages to capture (document)"},
+                "name":        {"type": "STRING", "description": "Base name for the files/folder"},
+                "area":        {"type": "BOOLEAN", "description": "true → user drag-selects the region first"},
+                "advance_key": {"type": "STRING", "description": "Key to flip pages: right (default) | down | space"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
         "name": "air_control",
         "description": (
             "AIR CONTROL — control the Mac with hand gestures via the "
@@ -1130,6 +1153,11 @@ class JarvisLive:
             elif name == "whatsapp_chats":
                 from actions.whatsapp_ui import whatsapp_chats
                 r = await loop.run_in_executor(None, lambda: whatsapp_chats(parameters=args, player=self.ui))
+                result = r or "Done."
+
+            elif name == "auto_screenshot":
+                from actions.auto_screenshot import auto_screenshot
+                r = await loop.run_in_executor(None, lambda: auto_screenshot(parameters=args, player=self.ui))
                 result = r or "Done."
 
             elif name == "air_control":

@@ -94,6 +94,11 @@ TOOL SELECTION:
   action:"play_url" with the chosen result's url.
   If they just say "play/pause the video" with no new content named, it is
   play_pause, not youtube_video.
+- auto_screenshot → "screenshot all pages of this pdf/document" →
+  action:"document" (ask how many pages if not said; the user drag-selects
+  the area on screen). "take a screenshot of this part / of X" when you
+  can't know where X is → action:"capture" area:true — the user shows you.
+  Plain "take a screenshot" (whole screen) stays computer_settings.
 - air_control → "air control / control mode / hand control / تحكم باليد" →
   action:"start" (hands become the mouse via the camera). "stop control /
   enough" → action:"stop". Announce the gestures in ONE short sentence.
