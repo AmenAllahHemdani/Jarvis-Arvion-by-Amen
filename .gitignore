@@ -11,3 +11,5 @@ setup.py
 memory/behavior_log.jsonl
 memory/behavior_suggestions.json
 memory/media_history.json
+memory/interview_profile.json
+memory/local_media.json

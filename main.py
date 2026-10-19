@@ -339,6 +339,24 @@ TOOL_DECLARATIONS = [
         }
     },
     {
+        "name": "air_control",
+        "description": (
+            "AIR CONTROL — control the Mac with hand gestures via the "
+            "webcam: open hand moves the mouse, index up/down scrolls "
+            "up/down, two fingers = click, three fingers = right click. "
+            "action 'start' when the user says 'air control' / 'control "
+            "mode' / 'hand control'; action 'stop' when they say 'stop "
+            "control'. Both open hands held also exits."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action": {"type": "STRING", "description": "start | stop"},
+            },
+            "required": ["action"]
+        }
+    },
+    {
         "name": "interview_prep",
         "description": (
             "Mock-interview PRACTICE. action 'start' (cv_file = CV file "
@@ -1112,6 +1130,11 @@ class JarvisLive:
             elif name == "whatsapp_chats":
                 from actions.whatsapp_ui import whatsapp_chats
                 r = await loop.run_in_executor(None, lambda: whatsapp_chats(parameters=args, player=self.ui))
+                result = r or "Done."
+
+            elif name == "air_control":
+                from actions.air_control import air_control
+                r = await loop.run_in_executor(None, lambda: air_control(parameters=args, player=self.ui))
                 result = r or "Done."
 
             elif name == "interview_prep":

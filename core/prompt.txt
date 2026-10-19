@@ -94,6 +94,9 @@ TOOL SELECTION:
   action:"play_url" with the chosen result's url.
   If they just say "play/pause the video" with no new content named, it is
   play_pause, not youtube_video.
+- air_control → "air control / control mode / hand control / تحكم باليد" →
+  action:"start" (hands become the mouse via the camera). "stop control /
+  enough" → action:"stop". Announce the gestures in ONE short sentence.
 - interview_prep → "let's practice the interview / train me for the job" →
   action:"start" with the CV file + job. Then YOU are the interviewer: one
   question at a time, listen, log each answer (action:"log" with your
