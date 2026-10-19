@@ -1,0 +1,188 @@
+{
+  "identity": {
+    "name": {
+      "value": "Ali",
+      "updated": "2026-10-14"
+    },
+    "job": {
+      "value": "chatbot developer",
+      "updated": "2026-10-14"
+    },
+    "birthday": {
+      "value": "today (October 9th)",
+      "updated": "2026-10-09"
+    },
+    "mum_spelling_variation": {
+      "value": "mama",
+      "updated": "2026-10-13"
+    },
+    "language_preference": {
+      "value": "Tunisian Arabic",
+      "updated": "2026-10-14"
+    }
+  },
+  "preferences": {
+    "mama_language_preference": {
+      "value": "always use Arabic letters for Derja with mama",
+      "updated": "2026-10-14"
+    },
+    "favorite_food": {
+      "value": "shawarma",
+      "updated": "2026-10-14"
+    },
+    "favorite_color": {
+      "value": "black",
+      "updated": "2026-10-14"
+    },
+    "favorite_music": {
+      "value": "rap",
+      "updated": "2026-10-14"
+    },
+    "favorite_film": {
+      "value": "The Matrix",
+      "updated": "2026-10-14"
+    },
+    "favorite_game": {
+      "value": "Call of Duty",
+      "updated": "2026-10-14"
+    },
+    "favorite_sport": {
+      "value": "football",
+      "updated": "2026-10-14"
+    },
+    "favorite_book": {
+      "value": "The Alchemist",
+      "updated": "2026-10-14"
+    },
+    "favorite_artist": {
+      "value": "Eminem",
+      "updated": "2026-10-14"
+    },
+    "favorite_country": {
+      "value": "Egypt",
+      "updated": "2026-10-14"
+    },
+    "hobbies": {
+      "value": "coding, gaming, listening to music",
+      "updated": "2026-10-14"
+    },
+    "interests": {
+      "value": "technology, AI, programming",
+      "updated": "2026-10-14"
+    },
+    "dislikes": {
+      "value": "slow internet, crowded places",
+      "updated": "2026-10-14"
+    },
+    "mother_nickname": {
+      "value": "Mama",
+      "updated": "2026-10-14"
+    }
+  },
+  "projects": {
+    "exam_project_developer": {
+      "value": "Amen is developing the Tunisian Exam Generator project",
+      "updated": "2026-10-12"
+    },
+    "ai_assistant": {
+      "value": "Building a JARVIS-like AI assistant",
+      "updated": "2026-10-14"
+    },
+    "ai_assistant_developer": {
+      "value": "Amen is building a JARVIS-like AI assistant",
+      "updated": "2026-10-14"
+    }
+  },
+  "relationships": {
+    "friend_khalil_email": {
+      "value": "khalilallal.career@gmail.com",
+      "updated": "2026-10-09"
+    },
+    "mom_spelling": {
+      "value": "mama",
+      "updated": "2026-10-13"
+    },
+    "brother_name": {
+      "value": "Skil",
+      "updated": "2026-10-14"
+    },
+    "friend_yusuf": {
+      "value": "close friend",
+      "updated": "2026-10-14"
+    },
+    "friend_omar": {
+      "value": "classmate",
+      "updated": "2026-10-14"
+    },
+    "esra_phone_number": {
+      "value": "+21695213640",
+      "updated": "2026-10-14"
+    },
+    "esra_phone": {
+      "value": "+21695213640",
+      "updated": "2026-10-14"
+    }
+  },
+  "wishes": {
+    "buy_laptop": {
+      "value": "wants to buy a new gaming laptop",
+      "updated": "2026-10-14"
+    },
+    "travel_dubai": {
+      "value": "plans to visit Dubai next year",
+      "updated": "2026-10-14"
+    },
+    "learn_spanish": {
+      "value": "wants to learn Spanish",
+      "updated": "2026-10-14"
+    }
+  },
+  "notes": {
+    "future_capability_belief": {
+      "value": "User believes I will eventually be able to do everything, even if currently limited.",
+      "updated": "2026-10-12"
+    },
+    "last_sent_message_khalil": {
+      "value": "nemchiw netrewniw mbaad",
+      "updated": "2026-10-14"
+    },
+    "works_at_night": {
+      "value": "usually active late at night",
+      "updated": "2026-10-14"
+    },
+    "drink_coffee": {
+      "value": "drinks coffee while coding",
+      "updated": "2026-10-14"
+    },
+    "sleep_schedule": {
+      "value": "sleeps 6 hours on weekdays",
+      "updated": "2026-10-14"
+    },
+    "speaking_language": {
+      "value": "Tunisian Arabic",
+      "updated": "2026-10-14"
+    }
+  },
+  "routines": {
+    "adhkar_saba7": {
+      "value": "media_history action:'play' query:'adhkar saba7' category:'quran'",
+      "updated": "2026-10-12"
+    },
+    "play_music": {
+      "value": "media_history action:'play' query:'music' category:'music'",
+      "updated": "2026-10-12"
+    },
+    "greeting_to_mum": {
+      "value": "send_message message_text:'صباح الخير' platform:'WhatsApp' receiver:'mama'",
+      "updated": "2026-10-14"
+    },
+    "check_new_messages": {
+      "value": "whatsapp_chats action:'unread'",
+      "updated": "2026-10-14"
+    },
+    "check_and_read_mama": {
+      "value": "whatsapp_chats action:'unread', then whatsapp_chats action:'read' chat:'mama'",
+      "updated": "2026-10-14"
+    }
+  }
+}

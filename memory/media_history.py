@@ -42,31 +42,46 @@ def _category(title: str) -> str:
     return "quran" if any(h in low for h in _QURAN_HINTS) else "music"
 
 
+def _norm_title(t: str) -> str:
+    return re.sub(r"\W+", " ", (t or "").lower()).strip()
+
+
 def log_entry(title: str, url: str) -> None:
     """Called by the now-playing watcher whenever a new video starts."""
     title = (title or "").strip()
     if not title or "youtube.com/watch" not in (url or ""):
         return
+    m = re.search(r"https?://\S+", url)       # strip any 'title|url' garbage
+    url = m.group(0) if m else url
     vid = _video_id(url)
     with _lock:
         d = _load()
         items = d["items"]
         e = items.get(vid)
+        if e is None:
+            # same song under a different video id → merge into it
+            nt = _norm_title(title)
+            for other in items.values():
+                if _norm_title(other.get("title", "")) == nt:
+                    e = other
+                    break
         if e:
             e["count"]    += 1
             e["last_seen"] = time.time()
             e["title"]     = title            # titles get cleaner over time
+            count = e["count"]
         else:
             items[vid] = {"title": title, "url": url.split("&")[0],
                           "count": 1, "last_seen": time.time(),
                           "category": _category(title)}
+            count = 1
         if len(items) > MAX_ENTRIES:          # drop oldest, least played
             victims = sorted(items.items(),
                              key=lambda kv: (kv[1]["count"], kv[1]["last_seen"]))
             for k, _ in victims[:len(items) - MAX_ENTRIES]:
                 del items[k]
         _save(d)
-    print(f"[MediaHistory] 🎵 {title[:60]} (#{_load()['items'][vid]['count']})")
+    print(f"[MediaHistory] 🎵 {title[:60]} (#{count})")
 
 
 def recent(limit: int = 10, category: str = "") -> list[dict]:

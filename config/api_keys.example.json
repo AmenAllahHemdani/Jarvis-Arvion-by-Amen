@@ -11,5 +11,6 @@
     "telegram_webhook_secret": "",
     "telegram_webhook_url": "",
     "wake_word": false,
-    "ollama_model": ""
+    "ollama_model": "",
+    "openai_api_key": ""
 }

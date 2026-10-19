@@ -98,7 +98,25 @@ def _truncate_value(val: str) -> str:
     return val
 
 
-def _recursive_update(target: dict, updates: dict) -> bool:
+def _norm_value(v) -> str:
+    """Normalized form for duplicate detection: case-, punctuation- and
+    spacing-insensitive ('+216 95 213 640' == '+21695213640')."""
+    return re.sub(r"[\W_]+", "", str(v).lower())
+
+
+def _all_values(memory: dict) -> set:
+    vals = set()
+    for cat in memory.values():
+        if not isinstance(cat, dict):
+            continue
+        for entry in cat.values():
+            v = entry.get("value") if isinstance(entry, dict) else entry
+            if v:
+                vals.add(_norm_value(v))
+    return vals
+
+
+def _recursive_update(target: dict, updates: dict, seen_values: set) -> bool:
     changed = False
     for key, value in updates.items():
         if value is None:
@@ -110,7 +128,7 @@ def _recursive_update(target: dict, updates: dict) -> bool:
             if key not in target or not isinstance(target[key], dict):
                 target[key] = {}
                 changed = True
-            if _recursive_update(target[key], value):
+            if _recursive_update(target[key], value, seen_values):
                 changed = True
         else:
             if isinstance(value, dict) and "value" in value:
@@ -118,10 +136,17 @@ def _recursive_update(target: dict, updates: dict) -> bool:
             else:
                 new_val = _truncate_value(str(value))
 
+            # same fact already stored under ANOTHER key (any category) →
+            # skip instead of creating a duplicate entry
+            if key not in target and _norm_value(new_val) in seen_values:
+                print(f"[Memory] ⏭ duplicate value, skipped: {key} = {new_val[:50]}")
+                continue
+
             entry    = {"value": new_val, "updated": datetime.now().strftime("%Y-%m-%d")}
             existing = target.get(key, {})
             if not isinstance(existing, dict) or existing.get("value") != new_val:
                 target[key] = entry
+                seen_values.add(_norm_value(new_val))
                 changed = True
 
     return changed
@@ -132,7 +157,7 @@ def update_memory(memory_update: dict) -> dict:
         return load_memory()
 
     memory = load_memory()
-    if _recursive_update(memory, memory_update):
+    if _recursive_update(memory, memory_update, _all_values(memory)):
         save_memory(memory)
         print(f"[Memory] 💾 Saved: {list(memory_update.keys())}")
     return memory
@@ -175,6 +200,45 @@ def should_extract_memory(user_text: str, jarvis_text: str, api_key: str = "") -
     return any(hint in t for hint in _MEMORY_HINTS)
 
 
+# Values small models have fabricated before (copied from old prompt
+# examples / stereotype form-filling). Any extracted entry matching one of
+# these, or a placeholder-looking value, is rejected.
+_HALLUCINATION_VALUES = {
+    "ali", "blue", "close friend", "classmate", "usually active late at night",
+    "wants an acoustic guitar", "shawarma", "the matrix", "call of duty",
+    "football", "the alchemist", "eminem", "egypt",
+    "coding, gaming, listening to music", "technology, ai, programming",
+    "slow internet, crowded places", "wants to buy a new gaming laptop",
+    "plans to visit dubai next year", "wants to learn spanish",
+    "drinks coffee while coding", "sleeps 6 hours on weekdays",
+}
+
+
+def _drop_hallucinations(data: dict, conversation: str) -> dict:
+    """Reject entries that look invented rather than extracted."""
+    if not isinstance(data, dict):
+        return {}
+    out = {}
+    for cat, entries in data.items():
+        if not isinstance(entries, dict):
+            continue
+        kept = {}
+        for key, entry in entries.items():
+            val = entry.get("value") if isinstance(entry, dict) else entry
+            if not val or not isinstance(val, str):
+                continue
+            v = val.strip()
+            if v.lower() in _HALLUCINATION_VALUES:
+                print(f"[Memory] 🚫 dropped known-fabricated value: {cat}/{key} = {v}")
+                continue
+            if v.startswith("<") or "placeholder" in v.lower():
+                continue
+            kept[key] = entry
+        if kept:
+            out[cat] = kept
+    return out
+
+
 def extract_memory(user_text: str, jarvis_text: str, api_key: str = "") -> dict:
     try:
         from or_client import client
@@ -182,36 +246,29 @@ def extract_memory(user_text: str, jarvis_text: str, api_key: str = "") -> dict:
         combined = f"User: {user_text[:600]}\nJarvis: {jarvis_text[:300]}"
 
         raw = client.chat(
-            f"Extract ALL memorable personal facts from this conversation. Any language.\n"
-            f"Return ONLY valid JSON. Use {{}} if truly nothing is worth saving.\n\n"
-            f"Category guide:\n"
-            f"  identity      → name, age, birthday, city, country, job, school, nationality, language\n"
-            f"  preferences   → ANY favorite or preferred thing:\n"
-            f"                  favorite_food, favorite_color, favorite_music, favorite_film,\n"
-            f"                  favorite_game, favorite_sport, favorite_book, favorite_artist,\n"
-            f"                  favorite_country, hobbies, interests, dislikes, etc.\n"
-            f"  projects      → projects being built, ongoing work, goals, ideas in progress\n"
-            f"                  (e.g. mark_xxv: 'Building a JARVIS-like AI assistant')\n"
-            f"  relationships → people mentioned: friends, family, partner, colleagues\n"
-            f"                  (e.g. best_friend_ali: 'Best friend, met in university')\n"
-            f"  wishes        → future plans, things to buy, travel plans, dreams\n"
-            f"  notes         → anything else worth remembering (habits, schedule, etc.)\n\n"
-            f"IMPORTANT:\n"
-            f"- Be LIBERAL: if something MIGHT be worth remembering, include it.\n"
-            f"- Extract from BOTH user and Jarvis turns.\n"
+            f"Extract personal facts the user EXPLICITLY STATED in this "
+            f"conversation. Any language.\n"
+            f"Return ONLY valid JSON. Use {{}} if nothing was stated.\n\n"
+            f"Categories (use only the ones the conversation actually "
+            f"contains facts for):\n"
+            f"  identity      → name, age, birthday, city, job, school, language\n"
+            f"  preferences   → things the user SAID they like/prefer (hobbies, favorites, dislikes)\n"
+            f"  projects      → projects/work the user described\n"
+            f"  relationships → people the user mentioned\n"
+            f"  wishes        → future plans the user stated\n"
+            f"  notes         → other stated facts (habits, schedule)\n\n"
+            f"STRICT RULES — violating any of these corrupts the user's memory:\n"
+            f"- ONLY facts literally present in the conversation text below.\n"
+            f"- NEVER invent, guess, or complete a category that was not mentioned.\n"
+            f"- An empty {{}} is a GOOD answer when the conversation has no personal facts.\n"
             f"- Skip: weather, reminders, search results, one-time commands.\n"
             f"- Use concise English values regardless of conversation language.\n\n"
-            f"Format:\n"
-            f'{{"identity":{{"name":{{"value":"Ali"}}}},\n'
-            f' "preferences":{{"favorite_color":{{"value":"blue"}}}},\n'
-            f' "projects":{{"mark_xxv":{{"value":"JARVIS-like AI assistant"}}}},\n'
-            f' "relationships":{{"friend_yusuf":{{"value":"close friend"}}}},\n'
-            f' "wishes":{{"buy_guitar":{{"value":"wants an acoustic guitar"}}}},\n'
-            f' "notes":{{"works_at_night":{{"value":"usually active late at night"}}}}}}\n\n'
+            f"Output shape (placeholders only — NEVER copy them):\n"
+            f'{{"<category>":{{"<short_key>":{{"value":"<fact from the conversation>"}}}}}}\n\n'
             f"Conversation:\n{combined}\n\nJSON:",
             system="Return ONLY valid JSON. No markdown, no explanation, no extra text.",
             max_tokens=1024,
-            temperature=0.2,
+            temperature=0.1,
         )
 
         clean = raw.strip()
@@ -220,7 +277,8 @@ def extract_memory(user_text: str, jarvis_text: str, api_key: str = "") -> dict:
         if not clean or clean == "{}":
             return {}
 
-        return json.loads(clean)
+        data = json.loads(clean)
+        return _drop_hallucinations(data, combined)
 
     except json.JSONDecodeError:
         return {}

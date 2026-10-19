@@ -333,7 +333,8 @@ class _NowPlayingWatcher:
                 f'end if\nreturn ""'
             )
             if "|" in out:
-                title, url = out.split("|", 1)
+                # rsplit: titles can contain '|' — the URL is always last
+                title, url = out.rsplit("|", 1)
                 title = re.sub(r"^\(\d+\)\s*", "", title)        # "(3) " unread badge
                 title = title.removesuffix(" - YouTube").strip()
                 if title:

@@ -1202,8 +1202,9 @@ class JarvisLive:
                         target=lambda: (time.sleep(0.4), gesture_picker.run(self.ui)),
                         daemon=True).start()
                     result = ("Circle picker shown with camera gesture control. "
-                              "Tell the user briefly: one finger to move, pinch "
-                              "to select, open palm to cancel — or click.")
+                              "Tell the user briefly: raise ONE finger and "
+                              "lower it to move one step, hold TWO fingers to "
+                              "select, open palm to quit — or click.")
 
             elif name == "media_history":
                 from memory import media_history as mh

@@ -56,6 +56,7 @@ Then fill in:
 |-----|-----------|-----------------|
 | `gemini_api_key` | **YES** | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) — free |
 | `openrouter_api_key` | Recommended | [openrouter.ai/keys](https://openrouter.ai/keys) — free models used as auxiliary brains (agents, summaries) |
+| `openai_api_key` | Optional | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) — when set, background thinking (memory, summaries, vision) uses gpt-4o-mini first and only falls back to the free models if it fails |
 | `os_system` | auto | `Darwin`, `Windows` or `Linux` |
 | `email_sender` / `email_app_password` | For "email me…" | Gmail → enable 2FA → [App Passwords](https://myaccount.google.com/apppasswords) (NOT your normal password) |
 | `email_default_to` | For "email me…" | Where "email me X" lands |

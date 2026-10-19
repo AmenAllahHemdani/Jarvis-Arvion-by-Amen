@@ -122,6 +122,73 @@ MAX_RETRIES_PER_MODEL = 2    # attempts before moving to next model
 RETRY_DELAY           = 2    # seconds between retries
 RATE_LIMIT_COOLDOWN   = 60   # seconds before retrying a rate-limited model
 
+# ── optional OpenAI tier ─────────────────────────────────────────────────
+# If an openai_api_key is configured, it is tried FIRST for every call
+# (cheap + far more reliable than the free pool, incl. vision and JSON
+# mode). Any failure — missing key, bad key, quota, network — silently
+# falls back to the OpenRouter free models, so the key is never required.
+OPENAI_URL   = "https://api.openai.com/v1/chat/completions"
+OPENAI_MODEL = "gpt-4o-mini"
+
+_openai_key_cache: dict = {"ts": 0.0, "key": ""}
+_openai_down_until: float = 0.0
+
+
+def _openai_key() -> str:
+    if time.time() - _openai_key_cache["ts"] > 60:
+        try:
+            with open(API_KEY_PATH, "r", encoding="utf-8") as f:
+                _openai_key_cache["key"] = json.load(f).get(
+                    "openai_api_key", "").strip()
+        except Exception:
+            _openai_key_cache["key"] = ""
+        _openai_key_cache["ts"] = time.time()
+    return _openai_key_cache["key"]
+
+
+def _call_openai(messages: list[dict], max_tokens: int, temperature: float,
+                 response_format: Optional[dict] = None) -> Optional[str]:
+    global _openai_down_until
+    key = _openai_key()
+    if not key or time.time() < _openai_down_until:
+        return None
+    payload: dict = {"model": OPENAI_MODEL, "messages": messages,
+                     "max_tokens": max_tokens, "temperature": temperature}
+    if response_format:
+        payload["response_format"] = response_format
+    try:
+        r = requests.post(
+            OPENAI_URL,
+            headers={"Authorization": f"Bearer {key}",
+                     "Content-Type": "application/json"},
+            json=payload, timeout=REQUEST_TIMEOUT)
+        if r.status_code == 200:
+            content = (r.json().get("choices", [{}])[0]
+                        .get("message", {}).get("content", "")) or ""
+            return content.strip() or None
+        if r.status_code == 401:
+            _openai_down_until = time.time() + 3600
+            logger.warning("[OpenAI] invalid API key — using free models "
+                           "(rechecking in 1h)")
+        elif r.status_code == 429:
+            try:
+                code = r.json().get("error", {}).get("code", "")
+            except Exception:
+                code = ""
+            if "quota" in code or "credit" in code or "billing" in code:
+                _openai_down_until = time.time() + 3600
+                logger.warning("[OpenAI] account has NO CREDITS — add credit "
+                               "at platform.openai.com/settings/organization/"
+                               "billing. Free models for 1h.")
+            else:
+                _openai_down_until = time.time() + 300
+                logger.warning("[OpenAI] rate limit — free models for 5 min")
+        else:
+            logger.warning(f"[OpenAI] HTTP {r.status_code} — falling back")
+    except Exception as e:
+        logger.warning(f"[OpenAI] unreachable ({e}) — falling back")
+    return None
+
 _rate_limited: dict[str, float] = {}
 _account_limited_until: float   = 0.0
 
@@ -338,6 +405,12 @@ class OpenRouterClient:
         temperature: float = DEFAULT_TEMPERATURE,
         response_format: Optional[dict] = None,
     ) -> str:
+        # paid OpenAI key (optional) — tried first when configured & healthy
+        oa = _call_openai(messages, max_tokens, temperature, response_format)
+        if oa:
+            logger.info(f"[OpenAI] ✓ {OPENAI_MODEL}")
+            return oa
+
         if model and not self._is_rate_limited(model):
             result = self._call(model, messages, max_tokens, temperature, response_format)
             if result:
