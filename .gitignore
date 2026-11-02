@@ -4,6 +4,7 @@ __pycache__/
 *.pyc
 .claude
 config/api_keys.json
+config/contacts.json
 deploy/
 memory/long_term.json
 launch_jarvis.command

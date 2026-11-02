@@ -1,4 +1,5 @@
 import asyncio
+import collections
 import threading
 import json
 import sys
@@ -364,17 +365,20 @@ TOOL_DECLARATIONS = [
     {
         "name": "air_control",
         "description": (
-            "AIR CONTROL — control the Mac with hand gestures via the "
-            "webcam: open hand moves the mouse, index up/down scrolls "
-            "up/down, two fingers = click, three fingers = right click. "
-            "action 'start' when the user says 'air control' / 'control "
-            "mode' / 'hand control'; action 'stop' when they say 'stop "
-            "control'. Both open hands held also exits."
+            "AIR CONTROL — control the Mac with BOTH hands via the webcam. "
+            "Right hand = mouse (open palm moves, fist clicks/drags, index "
+            "up/down scrolls). Left hand = commands (index up/down volume, "
+            "two fingers switch app, three fingers Mission Control, fist "
+            "right-click) — OR the user's OWN trained gestures if set. "
+            "action 'start' for 'air control' / 'control mode' / 'hand "
+            "control'; action 'stop' for 'stop control'; action 'train' "
+            "when the user wants to RECORD/CUSTOMIZE their own gestures "
+            "('let me set my own gestures', 'train air control')."
         ),
         "parameters": {
             "type": "OBJECT",
             "properties": {
-                "action": {"type": "STRING", "description": "start | stop"},
+                "action": {"type": "STRING", "description": "start | stop | train"},
             },
             "required": ["action"]
         }
@@ -1444,11 +1448,23 @@ class JarvisLive:
         print("[JARVIS] 🎤 Mic started")
         loop = asyncio.get_event_loop()
 
-        # While JARVIS speaks the mic stays live so the user can barge in
-        # ("shut up", "stop", or just talking over him). A loudness gate
-        # keeps his own voice echoing from the speakers from interrupting
-        # him: echo arrives much quieter than direct speech into the mic.
-        BARGE_IN_RMS = 900   # int16 RMS; raise if he interrupts himself
+        # While JARVIS speaks, the mic is NOT fed to the model — otherwise
+        # his own voice (echo) or room noise reaches the model's voice
+        # detector, which interrupts his sentence and resumes it, making
+        # his speech stutter word-by-word. So his speech stays continuous,
+        # exactly like text mode. The ONLY thing that un-gates the mic is a
+        # DELIBERATE, sustained-loud interruption (talking over him / "shut
+        # up") — a brief echo spike is ignored; you must speak up and keep
+        # going for ~0.3 s. Tune with "barge_in_rms" in config/api_keys.json.
+        try:
+            BARGE_IN_RMS = int(json.loads(
+                (Path(__file__).resolve().parent / "config" / "api_keys.json")
+                .read_text()).get("barge_in_rms", 2200))
+        except Exception:
+            BARGE_IN_RMS = 2200
+        BARGE_IN_FRAMES = 4                 # ~0.25 s sustained loud = real interrupt
+        bargein = {"loud": 0, "active": False,
+                   "preroll": collections.deque(maxlen=6)}
 
         def callback(indata, frames, time_info, status):
             # standby: analyse locally for "hey Jarvis", stream nothing
@@ -1458,10 +1474,29 @@ class JarvisLive:
                 return
             with self._speaking_lock:
                 jarvis_speaking = self._is_speaking
-            if jarvis_speaking:
+
+            if jarvis_speaking and not bargein["active"]:
+                # gated: only a sustained loud interruption gets through
                 rms = float((indata.astype("float32") ** 2).mean()) ** 0.5
-                if rms < BARGE_IN_RMS:
-                    return
+                if rms >= BARGE_IN_RMS:
+                    bargein["loud"] += 1
+                    bargein["preroll"].append(indata.tobytes())
+                    if bargein["loud"] >= BARGE_IN_FRAMES:
+                        bargein["active"] = True      # real barge-in → open mic
+                        for chunk in bargein["preroll"]:
+                            loop.call_soon_threadsafe(
+                                self._enqueue_mic_audio,
+                                {"data": chunk, "mime_type": "audio/pcm;rate=16000"})
+                        bargein["preroll"].clear()
+                else:
+                    bargein["loud"] = 0
+                    bargein["preroll"].clear()
+                return
+            if not jarvis_speaking:
+                bargein["loud"] = 0
+                bargein["active"] = False
+                bargein["preroll"].clear()
+
             data = indata.tobytes()
             loop.call_soon_threadsafe(
                 self._enqueue_mic_audio,
