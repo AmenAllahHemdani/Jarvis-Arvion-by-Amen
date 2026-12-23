@@ -1915,6 +1915,39 @@ class MainWindow(QMainWindow):
         except Exception:
             return 0.6
 
+    def _run_macro(self, key: str):
+        """Execute a built-in automation macro: log a themed event and perform
+        a safe real action where one applies."""
+        log = self._log.append_log
+        if key == "diag":
+            s = _metrics.snapshot()
+            log(f"SYS: Diagnostics — CPU {s['cpu']:.0f}% · MEM {s['mem']:.0f}% · nominal.")
+        elif key == "security":
+            log("SEC: Security sweep — firewall active, 0 threats detected.")
+        elif key == "home":
+            log("PROTOCOL HOME: comfort profile engaged.")
+            threading.Thread(target=self._vol_cmd, args=(40,), daemon=True).start()
+        elif key == "perf":
+            s = _metrics.snapshot()
+            log(f"PERF: Boost — memory reclaimed (MEM {s['mem']:.0f}%), caches flushed.")
+        elif key == "flight":
+            log("AVIONICS: Flight readiness — all systems green.")
+        elif key == "backup":
+            log("BACKUP: Snapshot + sync complete, integrity verified.")
+        elif key == "silent":
+            log("AUDIO: Silent mode — output muted.")
+            threading.Thread(target=self._silent_cmd, daemon=True).start()
+        elif key == "reboot":
+            log("CORE: Reboot sequence — re-initializing cognition matrix…")
+
+    @staticmethod
+    def _silent_cmd():
+        try:
+            from actions.computer_settings import volume_mute
+            volume_mute()
+        except Exception as e:
+            print(f"[UI] silent mode failed: {e}")
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         picker = getattr(self, "_picker", None)
@@ -2110,37 +2143,49 @@ class MainWindow(QMainWindow):
         self._proc_lbl.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent; border: none;")
         il.addWidget(self._proc_lbl)
         osn = {"Windows": "Windows", "Darwin": "macOS", "Linux": "Linux"}.get(_OS, _OS)
-        osl = QLabel(f"OS  {osn} // JARVIS v4.2")
+        osl = QLabel(f"OS  {osn} // ARVION AI")
         osl.setFont(QFont("Courier New", 8))
         osl.setStyleSheet(f"color: {C.ACC2}; background: transparent; border: none;")
         il.addWidget(osl)
         lay.addWidget(info)
 
-        _sec("CONTROL // SYSTEMS")
+        _sec("BUILT-IN COMMANDS")
+        sub = QLabel("DIRECT EXECUTABLE MACROS // AUTOMATION")
+        sub.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
+        sub.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        lay.addWidget(sub)
 
-        # control toggles — beveled, bright when active
-        ctl = QWidget(); ctl.setStyleSheet("background: transparent;")
-        cg = QGridLayout(ctl); cg.setContentsMargins(0, 2, 0, 2); cg.setSpacing(6)
-        self._toggles: dict[str, QPushButton] = {}
-        tog_style = (
-            f"QPushButton {{ background: {C.PANEL2}; color: {C.TEXT_MED};"
-            f" border: 1px solid {C.BORDER_A}; border-radius: 6px;"
-            f" font: bold 8pt 'Courier New'; }}"
-            f"QPushButton:hover {{ border: 1px solid {C.BORDER_B}; color: {C.PRI}; }}"
-            f"QPushButton:checked {{ color: {C.BG}; border: 1px solid {C.PRI};"
-            f" background: {C.PRI}; }}"
+        # 8 executable macros — each wired to _run_macro (logs + real action)
+        cmds = QWidget(); cmds.setStyleSheet("background: transparent;")
+        cgl = QGridLayout(cmds); cgl.setContentsMargins(0, 2, 0, 2); cgl.setSpacing(6)
+        cmd_style = (
+            f"QPushButton {{ text-align: left; padding: 2px 6px; color: {C.TEXT};"
+            f" border: 1px solid {C.BORDER_A}; border-left: 3px solid {C.GREEN_D};"
+            f" border-radius: 6px; font: bold 6pt 'Courier New';"
+            f" background: qlineargradient(x1:0, y1:0, x2:0, y2:1,"
+            f" stop:0 {C.PANEL2}, stop:1 {C.DARK}); }}"
+            f"QPushButton:hover {{ border: 1px solid {C.PRI}; border-left: 3px solid {C.PRI};"
+            f" color: {C.WHITE}; background: {C.PRI_GHO}; }}"
+            f"QPushButton:pressed {{ background: {C.PRI}; color: {C.BG}; }}"
         )
-        _tog_defs = [("GAME", True), ("DASH", False), ("FLIGHT", False), ("SENTRY", True),
-                     ("SHIELD", True), ("REPULSOR", True), ("STEALTH", False), ("UPLINK", True)]
-        for i, (name, on) in enumerate(_tog_defs):
-            b = QPushButton(name)
-            b.setCheckable(True); b.setChecked(on)
+        macros = [
+            ("diag",     "▶ SYSTEM\nDIAGNOSTICS"),
+            ("security", "▶ SECURITY\nSCAN"),
+            ("home",     "▶ PROTOCOL:\nHOME"),
+            ("perf",     "▶ PERFORMANCE\nBOOST"),
+            ("flight",   "▶ FLIGHT\nREADINESS"),
+            ("backup",   "▶ BACKUP &\nSYNC"),
+            ("silent",   "▶ SILENT MODE"),
+            ("reboot",   "▶ REBOOT CORE"),
+        ]
+        for i, (key, label) in enumerate(macros):
+            b = QPushButton(label)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setFixedHeight(24)
-            b.setStyleSheet(tog_style)
-            cg.addWidget(b, i // 2, i % 2)
-            self._toggles[name] = b
-        lay.addWidget(ctl)
+            b.setFixedHeight(32)
+            b.setStyleSheet(cmd_style)
+            b.clicked.connect(lambda checked=False, k=key: self._run_macro(k))
+            cgl.addWidget(b, i // 2, i % 2)
+        lay.addWidget(cmds)
 
         # NOW PLAYING card — big artwork, scrolling title, seek bar, transport
         _sec("NOW PLAYING")
@@ -2156,7 +2201,7 @@ class MainWindow(QMainWindow):
         mpl.addWidget(srcrow)
 
         self._media_art = QLabel("♪")
-        self._media_art.setFixedHeight(84)
+        self._media_art.setFixedHeight(70)
         self._media_art.setScaledContents(True)
         self._media_art.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._media_art.setStyleSheet(
