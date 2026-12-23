@@ -651,59 +651,72 @@ class HudCanvas(QWidget):
                 Qt.TransformationMode.SmoothTransformation)
             p.drawPixmap(int(cx - fsz / 2), int(cy - fsz / 2), scaled)
         else:
-            # circular arc-reactor emitter (the core)
+            # ---- nebula-plasma core inside a wireframe globe ----
             s = R * 0.5
 
-            # enclosing ring
-            for w_e, a_e in [(5, 45), (2, 200)]:
-                p.setPen(QPen(qcol(C.CRIMSON, a_e), w_e)); p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawEllipse(QPointF(cx, cy), s * 1.12, s * 1.12)
+            # soft, cloud-like nebula bloom (fades out, no hard edge)
+            neb = QRadialGradient(cx, cy, s * 1.38)
+            neb.setColorAt(0.00, QColor(255, 255, 255, 255))
+            neb.setColorAt(0.14, QColor(255, 220, 230, 255))
+            neb.setColorAt(0.34, QColor(255, 92, 132, 225))
+            neb.setColorAt(0.62, QColor(206, 32, 78, 150))
+            neb.setColorAt(1.00, QColor(110, 8, 36, 0))
+            p.setBrush(QBrush(neb)); p.setPen(Qt.PenStyle.NoPen)
+            p.drawEllipse(QPointF(cx, cy), s * 1.38, s * 1.38)
 
-            # filled emitter: white-hot -> crimson -> deep
-            g = QRadialGradient(cx, cy, s)
-            g.setColorAt(0.00, QColor(255, 255, 255, 255))
-            g.setColorAt(0.22, QColor(255, 214, 224, 255))
-            g.setColorAt(0.46, QColor(255, 86, 120, 255))
-            g.setColorAt(0.75, QColor(196, 28, 64, 255))
-            g.setColorAt(1.00, QColor(58, 6, 22, 255))
-            p.setBrush(QBrush(g)); p.setPen(Qt.PenStyle.NoPen)
-            p.drawEllipse(QPointF(cx, cy), s, s)
+            # organic plasma filament tendrils
+            for k in range(22):
+                a  = math.radians(k * (360 / 22) + self._tick * 0.35)
+                fa = 40 + int(150 * (0.5 + 0.5 * math.sin(k * 1.7 + self._tick * 0.2)))
+                r1 = s * 0.22
+                r2 = s * (0.90 + 0.25 * math.sin(k * 2.3 + self._tick * 0.15))
+                p.setPen(QPen(QColor(255, 150, 178, min(200, fa)), 1))
+                p.drawLine(QPointF(cx + math.cos(a) * r1, cy + math.sin(a) * r1),
+                           QPointF(cx + math.cos(a) * r2, cy + math.sin(a) * r2))
 
-            # glowing edges (multi-pass bloom)
-            for w_e, a_e in [(6, 50), (3, 130), (1.4, 245)]:
-                p.setPen(QPen(qcol(C.CRIMSON, a_e), w_e)); p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawEllipse(QPointF(cx, cy), s, s)
+            # wireframe globe — parallels (latitudes) + meridians (longitudes)
+            Rs  = s * 1.08
+            rot = math.radians(self._tick * 0.5)
+            grid = (255, 210, 220)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            for f in (-0.75, -0.4, 0.0, 0.4, 0.75):
+                yoff = Rs * f
+                rw   = Rs * math.sqrt(max(0.0, 1 - f * f))
+                ry   = rw * 0.26
+                p.setPen(QPen(QColor(*grid, 120 if f == 0 else 85), 1))
+                p.drawEllipse(QRectF(cx - rw, cy + yoff - ry, rw * 2, ry * 2))
+            for m in range(6):
+                ang = m / 6 * math.pi + rot
+                rx  = abs(Rs * math.cos(ang))
+                p.setPen(QPen(QColor(*grid, 70 + int(55 * abs(math.cos(ang)))), 1))
+                p.drawEllipse(QRectF(cx - rx, cy - Rs, rx * 2, Rs * 2))
+            p.setPen(QPen(QColor(*grid, 150), 1.2))
+            p.drawEllipse(QPointF(cx, cy), Rs, Rs)
 
-            # concentric lens rings
-            for lr, la in [(0.72, 110), (0.50, 165), (0.30, 210)]:
-                p.setPen(QPen(qcol(C.WHITE, la), 1)); p.setBrush(Qt.BrushStyle.NoBrush)
-                p.drawEllipse(QPointF(cx, cy), s * lr, s * lr)
+            # blue particle nodes sitting on the globe
+            p.setPen(Qt.PenStyle.NoPen)
+            for f in (-0.7, -0.35, 0.0, 0.35, 0.7):
+                yoff = Rs * f
+                rw   = Rs * math.sqrt(max(0.0, 1 - f * f))
+                for mi in range(4):
+                    ang = math.radians(mi * 90) + rot * 1.3
+                    nx  = cx + rw * math.cos(ang)
+                    ny  = cy + yoff + rw * math.sin(ang) * 0.26
+                    depth = 0.5 + 0.5 * math.sin(ang)
+                    a = int(80 + 150 * depth)
+                    p.setBrush(QBrush(QColor(90, 170, 255, a)))
+                    p.drawEllipse(QPointF(nx, ny), 2.3, 2.3)
+                    p.setBrush(QBrush(QColor(205, 232, 255, int(a * 0.6))))
+                    p.drawEllipse(QPointF(nx, ny), 1.0, 1.0)
 
-            # flickering energy filaments radiating from the core
-            fil_n = 12
-            for k in range(fil_n):
-                a  = math.radians(k * (360 / fil_n) + self._tick * 0.5)
-                fa = 50 + int(160 * (0.5 + 0.5 * math.sin(k * 1.3 + self._tick * 0.22)))
-                p.setPen(QPen(qcol(C.WHITE, min(220, fa)), 1))
-                p.drawLine(
-                    QPointF(cx + math.cos(a) * s * 0.20, cy + math.sin(a) * s * 0.20),
-                    QPointF(cx + math.cos(a) * s * 0.64, cy + math.sin(a) * s * 0.64))
-
-            # pulsing white-hot center (breathing)
-            pulse = 0.40 + 0.07 * math.sin(self._tick * 0.12)
+            # pulsing white-hot nucleus
+            pulse = 0.34 + 0.06 * math.sin(self._tick * 0.12)
             hp = QRadialGradient(cx, cy, s * pulse)
             hp.setColorAt(0.0, QColor(255, 255, 255, 255))
-            hp.setColorAt(0.55, QColor(255, 196, 210, 180))
+            hp.setColorAt(0.5, QColor(255, 212, 226, 200))
             hp.setColorAt(1.0, QColor(255, 120, 150, 0))
             p.setBrush(QBrush(hp)); p.setPen(Qt.PenStyle.NoPen)
             p.drawEllipse(QPointF(cx, cy), s * pulse, s * pulse)
-
-            # glossy specular highlight (upper-left — gives a 3-D orb feel)
-            sp = QRadialGradient(cx - s * 0.24, cy - s * 0.28, s * 0.34)
-            sp.setColorAt(0.0, QColor(255, 255, 255, 170))
-            sp.setColorAt(1.0, QColor(255, 255, 255, 0))
-            p.setBrush(QBrush(sp)); p.setPen(Qt.PenStyle.NoPen)
-            p.drawEllipse(QPointF(cx - s * 0.24, cy - s * 0.28), s * 0.34, s * 0.34)
 
         # nameplate below the reactor
         p.setPen(QPen(qcol(C.WHITE, min(220, int(70 + self._halo * 1.6))), 1))
