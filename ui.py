@@ -826,7 +826,7 @@ class RingGauge(QWidget):
         self._value = 0.0       # 0–100
         self._text  = "--"
         self.setMinimumWidth(96)
-        self.setFixedHeight(82)
+        self.setFixedHeight(76)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def set_value(self, pct: float, text: str):
@@ -1981,28 +1981,11 @@ class MainWindow(QMainWindow):
         self._date_lbl.setText(time.strftime("%a %d %b %Y"))
 
     def _build_left_panel(self) -> QWidget:
-        outer = QWidget()
-        outer.setFixedWidth(_LEFT_W)
-        outer.setStyleSheet(f"background: {C.DARK}; border-right: 1px solid {C.BORDER};")
-        outer_lay = QVBoxLayout(outer)
-        outer_lay.setContentsMargins(0, 0, 0, 0)
-        outer_lay.setSpacing(0)
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setStyleSheet(f"""
-            QScrollArea {{ background: {C.DARK}; border: none; }}
-            QScrollBar:vertical {{ background: {C.DARK}; width: 8px; margin: 0; }}
-            QScrollBar::handle:vertical {{ background: {C.BORDER_B};
-                border-radius: 4px; min-height: 30px; }}
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
-        """)
-
-        content = QWidget()
-        content.setStyleSheet(f"background: {C.DARK};")
-        lay = QVBoxLayout(content)
+        # No scroll area — the sidebar is sized to always fit the window.
+        w = QWidget()
+        w.setFixedWidth(_LEFT_W)
+        w.setStyleSheet(f"background: {C.DARK}; border-right: 1px solid {C.BORDER};")
+        lay = QVBoxLayout(w)
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(5)
 
@@ -2187,9 +2170,7 @@ class MainWindow(QMainWindow):
             f"border-top: 1px solid {C.BORDER}; padding-top: 6px;")
         lay.addWidget(foot)
 
-        scroll.setWidget(content)
-        outer_lay.addWidget(scroll)
-        return outer
+        return w
 
     def _apply_badge(self, which: str, text: str, color: str):
         lbl = {"core":   getattr(self, "_badge_core", None),
