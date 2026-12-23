@@ -62,6 +62,7 @@ class C:
     GREEN_D   = "#00aa55"
     RED       = "#ff3355"
     MUTED_C   = "#ff3366"
+    CRIMSON   = "#ff2d55"
     TEXT      = "#8ffcff"
     TEXT_DIM  = "#3a8a9a"
     TEXT_MED  = "#5ab8cc"
@@ -477,19 +478,19 @@ class HudCanvas(QWidget):
 
         r_face = fw * 0.31
 
-        # halo glow
+        # halo glow (kept tight so crimson stays in the core zone)
         for i in range(10):
-            r   = r_face * (1.8 - i * 0.08)
+            r   = r_face * (1.0 - i * 0.06)
             frc = 1.0 - i / 10
             a   = max(0, min(255, int(self._halo * 0.085 * frc)))
-            col = qcol(C.MUTED_C if self.muted else C.PRI, a)
+            col = qcol(C.CRIMSON, a)        # crimson core bloom
             p.setPen(QPen(col, 1.5)); p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawEllipse(QRectF(cx - r, cy - r, r * 2, r * 2))
 
         # pulse rings
         for pr in self._pulses:
             a   = max(0, int(230 * (1.0 - pr / (fw * 0.74))))
-            col = qcol(C.MUTED_C if self.muted else C.PRI, a)
+            col = qcol(C.PRI, a)            # cyan sonar pulse
             p.setPen(QPen(col, 1.5)); p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawEllipse(QRectF(cx - pr, cy - pr, pr * 2, pr * 2))
 
@@ -500,7 +501,7 @@ class HudCanvas(QWidget):
             ring_r = fw * r_frac
             base   = self._rings[idx]
             a_val  = max(80, min(255, int(self._halo * (2.1 - idx * 0.3))))
-            col    = qcol(C.MUTED_C if self.muted else C.PRI, a_val)
+            col    = qcol(C.PRI, a_val)     # Stark cyan dials (always)
             p.setPen(QPen(col, w_r)); p.setBrush(Qt.BrushStyle.NoBrush)
             angle = base
             rect  = QRectF(cx - ring_r, cy - ring_r, ring_r * 2, ring_r * 2)
@@ -508,22 +509,23 @@ class HudCanvas(QWidget):
                 p.drawArc(rect, int(angle * 16), int(arc_l * 16))
                 angle += arc_l + gap
 
-        # bright sweeping highlight arcs (the signature reactor shimmer)
-        sw_col = qcol(C.MUTED_C if self.muted else C.WHITE,
-                      min(255, int(self._halo * 2.6)))
+        # bright sweeping highlight arcs — cyan bloom + crisp white core
+        sw_a = min(255, int(self._halo * 2.6))
         for idx, (r_frac, span, sgn) in enumerate(
             [(0.42, 72, 1), (0.50, 40, -1), (0.33, 100, 1)]
         ):
             rr = fw * r_frac
             rc = QRectF(cx - rr, cy - rr, rr * 2, rr * 2)
-            p.setPen(QPen(sw_col, 3 if idx == 2 else 2.2))
             st = self._rings[idx] * sgn + idx * 90
+            p.setPen(QPen(qcol(C.PRI, sw_a // 3), 6 if idx == 2 else 5))
+            p.drawArc(rc, int(st * 16), int(span * 16))
+            p.setPen(QPen(qcol(C.WHITE, sw_a), 2.4 if idx == 2 else 1.8))
             p.drawArc(rc, int(st * 16), int(span * 16))
 
         # rotating degree labels around a ring
         lab_r = fw * 0.455
         p.setFont(QFont("Courier New", 7))
-        p.setPen(QPen(qcol(C.MUTED_C if self.muted else C.PRI, 160), 1))
+        p.setPen(QPen(qcol(C.PRI, 160), 1))
         for k in range(12):
             deg = (self._rings[1] + k * 30) % 360
             rad = math.radians(deg)
@@ -536,7 +538,7 @@ class HudCanvas(QWidget):
         sr = fw * 0.50
         sa = min(255, int(self._halo * 1.5))
         ex = 75 if self.speaking else 44
-        p.setPen(QPen(qcol(C.MUTED_C if self.muted else C.PRI, sa), 2.5))
+        p.setPen(QPen(qcol(C.PRI, sa), 2.5))
         p.setBrush(Qt.BrushStyle.NoBrush)
         srect = QRectF(cx - sr, cy - sr, sr * 2, sr * 2)
         p.drawArc(srect, int(self._scan * 16), int(ex * 16))
@@ -553,6 +555,15 @@ class HudCanvas(QWidget):
                 QPointF(cx + t_out * math.cos(rad), cy - t_out * math.sin(rad)),
                 QPointF(cx + inn  * math.cos(rad), cy - inn  * math.sin(rad)),
             )
+
+        # cardinal node dots on the outer ring
+        nr = fw * 0.497
+        for deg in (0, 90, 180, 270):
+            rad = math.radians(deg)
+            nx, ny = cx + nr * math.cos(rad), cy - nr * math.sin(rad)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(qcol(C.PRI, 55)));    p.drawEllipse(QPointF(nx, ny), 5, 5)
+            p.setBrush(QBrush(qcol(C.WHITE, 230))); p.drawEllipse(QPointF(nx, ny), 2, 2)
 
         # crosshair
         ch_r, gap_h = fw * 0.51, fw * 0.16
@@ -572,54 +583,101 @@ class HudCanvas(QWidget):
             p.drawLine(QPointF(bx, by), QPointF(bx + dx * bl, by))
             p.drawLine(QPointF(bx, by), QPointF(bx, by + dy * bl))
 
-        # --- triangular arc-reactor core (Stark) ---
-        base_col = (255, 60, 90) if self.muted else (90, 230, 255)
-        s    = fw * 0.205 * self._scale
-        apex = QPointF(cx, cy - s * 1.04)
-        brp  = QPointF(cx + s * 0.92, cy + s * 0.80)
-        blp  = QPointF(cx - s * 0.92, cy + s * 0.80)
-        tri  = QPainterPath()
-        tri.moveTo(apex); tri.lineTo(brp); tri.lineTo(blp); tri.closeSubpath()
+        # ================= CRIMSON ARC-REACTOR CORE =================
+        sc     = self._scale
+        R      = fw * 0.30 * sc
+        glow_a = min(255, int(90 + self._halo * 1.3))
 
-        # soft radial halo behind the core
-        halo = QRadialGradient(cx, cy + s * 0.15, s * 2.0)
-        hc   = QColor(*base_col); hc.setAlpha(min(150, int(self._halo * 1.7)))
-        halo.setColorAt(0.0, hc)
-        halo.setColorAt(1.0, QColor(base_col[0], base_col[1], base_col[2], 0))
-        p.setPen(Qt.PenStyle.NoPen); p.setBrush(QBrush(halo))
-        p.drawEllipse(QPointF(cx, cy + s * 0.15), s * 2.0, s * 2.0)
+        # ambient crimson bloom
+        bloom = QRadialGradient(cx, cy, R * 1.55)
+        bloom.setColorAt(0.0, QColor(255, 60, 100, int(glow_a * 0.7)))
+        bloom.setColorAt(0.45, QColor(165, 18, 48, 70))
+        bloom.setColorAt(1.0, QColor(40, 4, 16, 0))
+        p.setPen(Qt.PenStyle.NoPen); p.setBrush(QBrush(bloom))
+        p.drawEllipse(QPointF(cx, cy), R * 1.55, R * 1.55)
 
-        # filled triangle: white-hot core -> cyan -> dark
-        grad = QRadialGradient(cx, cy + s * 0.28, s * 1.35)
-        grad.setColorAt(0.0, QColor(255, 255, 255, 255))
-        grad.setColorAt(0.30, QColor(255, 180, 200, 255) if self.muted
-                               else QColor(150, 240, 255, 255))
-        grad.setColorAt(0.68, QColor(base_col[0], base_col[1], base_col[2], 235))
-        grad.setColorAt(1.0, QColor(40, 4, 14, 255) if self.muted
-                               else QColor(4, 32, 50, 255))
-        p.setBrush(QBrush(grad)); p.setPen(Qt.PenStyle.NoPen)
-        p.drawPath(tri)
+        # dark machined housing disc
+        disc = QRadialGradient(cx, cy, R)
+        disc.setColorAt(0.0, QColor(44, 6, 18, 238))
+        disc.setColorAt(0.72, QColor(24, 3, 12, 234))
+        disc.setColorAt(1.0, QColor(9, 1, 5, 220))
+        p.setBrush(QBrush(disc)); p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(QPointF(cx, cy), R, R)
 
-        # glowing edges (multi-pass bloom)
-        for w_e, a_e in [(6, 55), (3, 120), (1.4, 235)]:
-            ec = QColor(*base_col); ec.setAlpha(a_e)
-            p.setPen(QPen(ec, w_e)); p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawPath(tri)
+        # outer housing rim (bloom + crisp)
+        for w_e, a_e in [(7, 45), (3, 130), (1.4, 240)]:
+            p.setPen(QPen(qcol(C.CRIMSON, a_e), w_e)); p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(QPointF(cx, cy), R, R)
 
-        # optional avatar, small, nested inside the core
+        # segmented energy coils inside the rim
+        n_coil, cr = 18, R * 0.82
+        seg   = 360.0 / n_coil
+        rot   = self._rings[2] * 0.4
+        crect = QRectF(cx - cr, cy - cr, cr * 2, cr * 2)
+        for k in range(n_coil):
+            a0 = k * seg + rot
+            p.setPen(QPen(qcol(C.CRIMSON, 55), 6)); p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawArc(crect, int(a0 * 16), int((seg - 7) * 16))
+            p.setPen(QPen(qcol(C.CRIMSON, 215), 2))
+            p.drawArc(crect, int(a0 * 16), int((seg - 7) * 16))
+
+        # radial spokes from the coils toward the core
+        p.setPen(QPen(qcol(C.CRIMSON, 90), 1))
+        for k in range(n_coil):
+            a = math.radians(k * seg + rot + seg / 2)
+            p.drawLine(QPointF(cx + math.cos(a) * R * 0.74, cy + math.sin(a) * R * 0.74),
+                       QPointF(cx + math.cos(a) * R * 0.52, cy + math.sin(a) * R * 0.52))
+
         if self._face_px:
-            fsz    = int(s * 0.95)
+            # circular portrait set in a crimson housing
+            pr = R * 0.5
+            for w_e, a_e in [(6, 50), (2.4, 220)]:
+                p.setPen(QPen(qcol(C.CRIMSON, a_e), w_e)); p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawEllipse(QPointF(cx, cy), pr, pr)
+            fsz    = int(pr * 1.9)
             scaled = self._face_px.scaled(
-                fsz, fsz,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-            p.drawPixmap(int(cx - fsz / 2), int(cy - fsz / 2 + s * 0.12), scaled)
+                fsz, fsz, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation)
+            p.drawPixmap(int(cx - fsz / 2), int(cy - fsz / 2), scaled)
+        else:
+            # circular arc-reactor emitter (the core)
+            s = R * 0.5
 
-        # centered label
-        p.setPen(QPen(qcol(C.WHITE, min(255, int(self._halo * 2))), 1))
+            # enclosing ring
+            for w_e, a_e in [(5, 45), (2, 200)]:
+                p.setPen(QPen(qcol(C.CRIMSON, a_e), w_e)); p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawEllipse(QPointF(cx, cy), s * 1.12, s * 1.12)
+
+            # filled emitter: white-hot -> crimson -> deep
+            g = QRadialGradient(cx, cy, s)
+            g.setColorAt(0.00, QColor(255, 255, 255, 255))
+            g.setColorAt(0.22, QColor(255, 214, 224, 255))
+            g.setColorAt(0.46, QColor(255, 86, 120, 255))
+            g.setColorAt(0.75, QColor(196, 28, 64, 255))
+            g.setColorAt(1.00, QColor(58, 6, 22, 255))
+            p.setBrush(QBrush(g)); p.setPen(Qt.PenStyle.NoPen)
+            p.drawEllipse(QPointF(cx, cy), s, s)
+
+            # glowing edges (multi-pass bloom)
+            for w_e, a_e in [(6, 50), (3, 130), (1.4, 245)]:
+                p.setPen(QPen(qcol(C.CRIMSON, a_e), w_e)); p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawEllipse(QPointF(cx, cy), s, s)
+
+            # nested inner ring outline
+            p.setPen(QPen(qcol(C.WHITE, 170), 1)); p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(QPointF(cx, cy), s * 0.5, s * 0.5)
+
+            # white-hot center
+            hp = QRadialGradient(cx, cy, s * 0.4)
+            hp.setColorAt(0.0, QColor(255, 255, 255, 255))
+            hp.setColorAt(1.0, QColor(255, 120, 150, 0))
+            p.setBrush(QBrush(hp)); p.setPen(Qt.PenStyle.NoPen)
+            p.drawEllipse(QPointF(cx, cy), s * 0.4, s * 0.4)
+
+        # nameplate below the reactor
+        p.setPen(QPen(qcol(C.WHITE, min(220, int(70 + self._halo * 1.6))), 1))
         p.setFont(QFont("Courier New", 10, QFont.Weight.Bold))
-        p.drawText(QRectF(cx - 90, cy + s * 0.33, 180, 22),
+        p.drawText(QRectF(cx - 90, cy + R + 6, 180, 22),
                    Qt.AlignmentFlag.AlignCenter, "J.A.R.V.I.S")
 
         # particles
