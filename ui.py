@@ -850,7 +850,7 @@ class RingGauge(QWidget):
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(QPen(qcol(C.BORDER, 160), 1))
         p.drawEllipse(QRectF(cx - r - 3, cy - r - 3, d + 6, d + 6))
-        p.setPen(QPen(qcol(C.BAR_BG), 5))
+        p.setPen(QPen(qcol(C.BORDER_A, 170), 5))
         p.drawEllipse(rect)
 
         # value arc (glow pass + crisp pass), from 12 o'clock clockwise
@@ -863,7 +863,7 @@ class RingGauge(QWidget):
             p.setPen(vp); p.drawArc(rect, 90 * 16, span)
 
         # centre value
-        p.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
+        p.setFont(QFont("Courier New", 10, QFont.Weight.Bold))
         p.setPen(QPen(col if not na else qcol(C.TEXT_DIM), 1))
         p.drawText(QRectF(0, cy - 9, W, 18), Qt.AlignmentFlag.AlignCenter, self._text)
 
@@ -871,6 +871,52 @@ class RingGauge(QWidget):
         p.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
         p.setPen(QPen(qcol(C.TEXT_DIM), 1))
         p.drawText(QRectF(0, H - 12, W, 12), Qt.AlignmentFlag.AlignCenter, self._label)
+
+
+class MarqueeLabel(QWidget):
+    """Single-line label that horizontally scrolls its text when it is wider
+    than the widget — keeps long song titles fully readable in a narrow bar."""
+
+    def __init__(self, color: str = C.WHITE, pt: int = 8, bold: bool = True, parent=None):
+        super().__init__(parent)
+        self._text  = ""
+        self._color = color
+        self._off   = 0
+        self.setFont(QFont("Courier New", pt,
+                           QFont.Weight.Bold if bold else QFont.Weight.Normal))
+        self.setFixedHeight(16)
+        self._tmr = QTimer(self)
+        self._tmr.timeout.connect(self._advance)
+        self._tmr.start(45)
+
+    def setText(self, t: str):
+        t = t or ""
+        if t != self._text:
+            self._text = t; self._off = 0
+            self.update()
+
+    def _advance(self):
+        tw = self.fontMetrics().horizontalAdvance(self._text)
+        if tw > self.width():
+            self._off = (self._off + 1) % (tw + 36)
+            self.update()
+        elif self._off:
+            self._off = 0; self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        p.setFont(self.font())
+        p.setPen(QPen(qcol(self._color)))
+        fm = self.fontMetrics()
+        tw = fm.horizontalAdvance(self._text)
+        y  = (self.height() + fm.ascent() - fm.descent()) // 2
+        if tw <= self.width():
+            p.drawText(0, y, self._text)
+        else:
+            x = -self._off
+            p.drawText(x, y, self._text)
+            p.drawText(x + tw + 36, y, self._text)
 
 
 class LogWidget(QTextEdit):
@@ -1791,16 +1837,14 @@ class MainWindow(QMainWindow):
 
         # Now Playing card (Spotify / Music / YouTube tab)
         if _nowplaying.title:
-            self._media_title.setText(_nowplaying.title[:60])
-            self._media_artist.setText(_nowplaying.artist[:30])
+            self._media_title.setText(_nowplaying.title)
+            self._media_artist.setText(_nowplaying.artist[:40])
             self._media_play_btn.setText("▮▮" if _nowplaying.playing else "▶")
             if _nowplaying.art_bytes:
                 pix = QPixmap()
                 if pix.loadFromData(_nowplaying.art_bytes):
-                    self._media_art.setPixmap(pix.scaled(
-                        38, 38,
-                        Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                        Qt.TransformationMode.SmoothTransformation))
+                    self._media_art.setText("")      # clear the ♪ placeholder
+                    self._media_art.setPixmap(pix)   # label has setScaledContents(True)
             self._media_panel.show()
         else:
             self._media_panel.hide()
@@ -1967,49 +2011,52 @@ class MainWindow(QMainWindow):
         mp_lay.setSpacing(4)
 
         top_row = QHBoxLayout()
-        top_row.setSpacing(6)
+        top_row.setSpacing(8)
 
         self._media_art = QLabel("♪")
-        self._media_art.setFixedSize(38, 38)
+        self._media_art.setFixedSize(52, 52)
+        self._media_art.setScaledContents(True)
         self._media_art.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._media_art.setStyleSheet(
-            f"background: {C.PRI_GHO}; color: {C.PRI}; border: 1px solid {C.BORDER};"
-            f"border-radius: 3px; font-size: 16px;"
+            f"background: {C.PRI_GHO}; color: {C.PRI}; border: 1px solid {C.BORDER_B};"
+            f"border-radius: 4px; font-size: 22px;"
         )
         top_row.addWidget(self._media_art)
 
-        txt_col = QVBoxLayout()
-        txt_col.setSpacing(1)
-        self._media_title = QLabel("")
-        self._media_title.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
-        self._media_title.setWordWrap(True)
-        self._media_title.setMaximumHeight(26)
-        self._media_title.setStyleSheet(
-            f"color: {C.WHITE}; background: transparent; border: none;")
-        txt_col.addWidget(self._media_title)
+        meta_col = QVBoxLayout()
+        meta_col.setSpacing(2)
+        src = QLabel("♪  NOW PLAYING")
+        src.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
+        src.setStyleSheet(f"color: {C.PRI}; background: transparent; border: none;")
+        meta_col.addWidget(src)
         self._media_artist = QLabel("")
         self._media_artist.setFont(QFont("Courier New", 7))
         self._media_artist.setStyleSheet(
-            f"color: {C.TEXT_DIM}; background: transparent; border: none;")
-        txt_col.addWidget(self._media_artist)
-        top_row.addLayout(txt_col, stretch=1)
+            f"color: {C.TEXT_MED}; background: transparent; border: none;")
+        meta_col.addWidget(self._media_artist)
+        meta_col.addStretch()
+        top_row.addLayout(meta_col, stretch=1)
         mp_lay.addLayout(top_row)
+
+        # full-width scrolling title — long titles stay readable
+        self._media_title = MarqueeLabel(color=C.WHITE, pt=8, bold=True)
+        mp_lay.addWidget(self._media_title)
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(4)
 
         def _media_btn(txt, slot):
             b = QPushButton(txt)
-            b.setFixedHeight(22)
+            b.setFixedHeight(28)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
+            b.setFont(QFont("Courier New", 12, QFont.Weight.Bold))
             b.setStyleSheet(f"""
                 QPushButton {{
-                    background: transparent; color: {C.TEXT};
-                    border: 1px solid {C.BORDER}; border-radius: 3px;
+                    background: {C.PANEL2}; color: {C.PRI};
+                    border: 1px solid {C.BORDER_B}; border-radius: 4px;
                 }}
                 QPushButton:hover {{
-                    color: {C.PRI}; border: 1px solid {C.BORDER_B};
+                    color: {C.WHITE}; border: 1px solid {C.PRI};
                     background: {C.PRI_GHO};
                 }}
             """)
