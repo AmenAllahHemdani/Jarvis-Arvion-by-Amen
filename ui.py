@@ -24,8 +24,8 @@ from PyQt6.QtGui import (
     QRadialGradient, QShortcut,
 )
 from PyQt6.QtWidgets import (
-    QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
-    QMainWindow, QPushButton, QScrollArea, QSizePolicy, QTextEdit,
+    QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
+    QLineEdit, QMainWindow, QPushButton, QScrollArea, QSizePolicy, QTextEdit,
     QVBoxLayout, QWidget, QProgressBar,
 )
 
@@ -493,13 +493,13 @@ class HudCanvas(QWidget):
             p.setPen(QPen(col, 1.5)); p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawEllipse(QRectF(cx - pr, cy - pr, pr * 2, pr * 2))
 
-        # spinning arc rings
+        # spinning arc rings — brighter & bolder (Stark reactor dials)
         for idx, (r_frac, w_r, arc_l, gap) in enumerate(
-            [(0.48, 3, 115, 78), (0.40, 2, 78, 55), (0.32, 1, 56, 40)]
+            [(0.50, 4, 150, 42), (0.42, 3, 96, 36), (0.33, 2, 64, 28)]
         ):
             ring_r = fw * r_frac
             base   = self._rings[idx]
-            a_val  = max(0, min(255, int(self._halo * (1.0 - idx * 0.18))))
+            a_val  = max(80, min(255, int(self._halo * (2.1 - idx * 0.3))))
             col    = qcol(C.MUTED_C if self.muted else C.PRI, a_val)
             p.setPen(QPen(col, w_r)); p.setBrush(Qt.BrushStyle.NoBrush)
             angle = base
@@ -507,6 +507,30 @@ class HudCanvas(QWidget):
             while angle < base + 360:
                 p.drawArc(rect, int(angle * 16), int(arc_l * 16))
                 angle += arc_l + gap
+
+        # bright sweeping highlight arcs (the signature reactor shimmer)
+        sw_col = qcol(C.MUTED_C if self.muted else C.WHITE,
+                      min(255, int(self._halo * 2.6)))
+        for idx, (r_frac, span, sgn) in enumerate(
+            [(0.42, 72, 1), (0.50, 40, -1), (0.33, 100, 1)]
+        ):
+            rr = fw * r_frac
+            rc = QRectF(cx - rr, cy - rr, rr * 2, rr * 2)
+            p.setPen(QPen(sw_col, 3 if idx == 2 else 2.2))
+            st = self._rings[idx] * sgn + idx * 90
+            p.drawArc(rc, int(st * 16), int(span * 16))
+
+        # rotating degree labels around a ring
+        lab_r = fw * 0.455
+        p.setFont(QFont("Courier New", 7))
+        p.setPen(QPen(qcol(C.MUTED_C if self.muted else C.PRI, 160), 1))
+        for k in range(12):
+            deg = (self._rings[1] + k * 30) % 360
+            rad = math.radians(deg)
+            lx  = cx + lab_r * math.cos(rad)
+            ly  = cy - lab_r * math.sin(rad)
+            p.drawText(QRectF(lx - 15, ly - 8, 30, 16),
+                       Qt.AlignmentFlag.AlignCenter, f"{(k * 30):03d}")
 
         # scanners
         sr = fw * 0.50
@@ -548,29 +572,55 @@ class HudCanvas(QWidget):
             p.drawLine(QPointF(bx, by), QPointF(bx + dx * bl, by))
             p.drawLine(QPointF(bx, by), QPointF(bx, by + dy * bl))
 
-        # face
+        # --- triangular arc-reactor core (Stark) ---
+        base_col = (255, 60, 90) if self.muted else (90, 230, 255)
+        s    = fw * 0.205 * self._scale
+        apex = QPointF(cx, cy - s * 1.04)
+        brp  = QPointF(cx + s * 0.92, cy + s * 0.80)
+        blp  = QPointF(cx - s * 0.92, cy + s * 0.80)
+        tri  = QPainterPath()
+        tri.moveTo(apex); tri.lineTo(brp); tri.lineTo(blp); tri.closeSubpath()
+
+        # soft radial halo behind the core
+        halo = QRadialGradient(cx, cy + s * 0.15, s * 2.0)
+        hc   = QColor(*base_col); hc.setAlpha(min(150, int(self._halo * 1.7)))
+        halo.setColorAt(0.0, hc)
+        halo.setColorAt(1.0, QColor(base_col[0], base_col[1], base_col[2], 0))
+        p.setPen(Qt.PenStyle.NoPen); p.setBrush(QBrush(halo))
+        p.drawEllipse(QPointF(cx, cy + s * 0.15), s * 2.0, s * 2.0)
+
+        # filled triangle: white-hot core -> cyan -> dark
+        grad = QRadialGradient(cx, cy + s * 0.28, s * 1.35)
+        grad.setColorAt(0.0, QColor(255, 255, 255, 255))
+        grad.setColorAt(0.30, QColor(255, 180, 200, 255) if self.muted
+                               else QColor(150, 240, 255, 255))
+        grad.setColorAt(0.68, QColor(base_col[0], base_col[1], base_col[2], 235))
+        grad.setColorAt(1.0, QColor(40, 4, 14, 255) if self.muted
+                               else QColor(4, 32, 50, 255))
+        p.setBrush(QBrush(grad)); p.setPen(Qt.PenStyle.NoPen)
+        p.drawPath(tri)
+
+        # glowing edges (multi-pass bloom)
+        for w_e, a_e in [(6, 55), (3, 120), (1.4, 235)]:
+            ec = QColor(*base_col); ec.setAlpha(a_e)
+            p.setPen(QPen(ec, w_e)); p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawPath(tri)
+
+        # optional avatar, small, nested inside the core
         if self._face_px:
-            fsz    = int(fw * 0.62 * self._scale)
+            fsz    = int(s * 0.95)
             scaled = self._face_px.scaled(
                 fsz, fsz,
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
-            p.drawPixmap(int(cx - fsz / 2), int(cy - fsz / 2), scaled)
-        else:
-            orb_r = int(fw * 0.27 * self._scale)
-            oc    = (200, 0, 50) if self.muted else (0, 60, 110)
-            for i in range(8, 0, -1):
-                r2  = int(orb_r * i / 8)
-                frc = i / 8
-                a   = max(0, min(255, int(self._halo * 1.1 * frc)))
-                p.setBrush(QBrush(QColor(int(oc[0]*frc), int(oc[1]*frc), int(oc[2]*frc), a)))
-                p.setPen(Qt.PenStyle.NoPen)
-                p.drawEllipse(QRectF(cx - r2, cy - r2, r2 * 2, r2 * 2))
-            p.setPen(QPen(qcol(C.PRI, min(255, int(self._halo * 2))), 1))
-            p.setFont(QFont("Courier New", 13, QFont.Weight.Bold))
-            p.drawText(QRectF(cx - 80, cy - 14, 160, 28),
-                       Qt.AlignmentFlag.AlignCenter, "J.A.R.V.I.S")
+            p.drawPixmap(int(cx - fsz / 2), int(cy - fsz / 2 + s * 0.12), scaled)
+
+        # centered label
+        p.setPen(QPen(qcol(C.WHITE, min(255, int(self._halo * 2))), 1))
+        p.setFont(QFont("Courier New", 10, QFont.Weight.Bold))
+        p.drawText(QRectF(cx - 90, cy + s * 0.33, 180, 22),
+                   Qt.AlignmentFlag.AlignCenter, "J.A.R.V.I.S")
 
         # particles
         for pt in self._particles:
@@ -1707,6 +1757,40 @@ class MainWindow(QMainWindow):
         ip_lay.addWidget(os_lbl)
 
         lay.addWidget(info_panel)
+
+        # Stark control toggles — mode selectors + subsystem switches
+        lay.addSpacing(2)
+        ctl_hdr = QLabel("◈ CONTROL")
+        ctl_hdr.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        ctl_hdr.setStyleSheet(f"color: {C.PRI}; background: transparent; "
+                              f"border-bottom: 1px solid {C.BORDER}; padding-bottom: 3px;")
+        lay.addWidget(ctl_hdr)
+
+        ctl_panel = QWidget()
+        ctl_panel.setStyleSheet("background: transparent;")
+        cg = QGridLayout(ctl_panel)
+        cg.setContentsMargins(0, 3, 0, 0)
+        cg.setSpacing(4)
+        self._toggles: dict[str, QPushButton] = {}
+        _tog_style = (
+            f"QPushButton {{ background: {C.PANEL2}; color: {C.TEXT_DIM};"
+            f" border: 1px solid {C.BORDER}; border-radius: 3px; padding: 3px; }}"
+            f"QPushButton:hover {{ border: 1px solid {C.BORDER_B}; color: {C.PRI}; }}"
+            f"QPushButton:checked {{ color: {C.WHITE}; border: 1px solid {C.PRI};"
+            f" background: {C.PRI_GHO}; }}"
+        )
+        _tog_defs = [("GAME", True), ("DESH", False), ("FLIGHT", False), ("SENTRY", True),
+                     ("SHIELD", True), ("REPULSOR", True), ("STEALTH", False), ("UPLINK", True)]
+        for i, (name, on) in enumerate(_tog_defs):
+            b = QPushButton(name)
+            b.setCheckable(True); b.setChecked(on)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
+            b.setFixedHeight(18)
+            b.setStyleSheet(_tog_style)
+            cg.addWidget(b, i // 2, i % 2)
+            self._toggles[name] = b
+        lay.addWidget(ctl_panel)
 
         # Now Playing — styled like the macOS menu-bar media widget:
         # artwork | title + artist, transport buttons underneath
