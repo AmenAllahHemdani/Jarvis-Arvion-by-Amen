@@ -932,26 +932,59 @@ class NetMeter(QWidget):
         p.drawPath(path)
 
 
-class SeekBar(QWidget):
-    """Decorative media progress bar with a knob."""
+class VolumeSlider(QWidget):
+    """Interactive system-volume slider — click or drag to set the level.
+    Calls on_change(frac 0..1) on click and on drag-release."""
 
-    def __init__(self, frac: float = 0.3, parent=None):
+    def __init__(self, on_change=None, parent=None):
         super().__init__(parent)
-        self._frac = frac
-        self.setFixedHeight(14)
+        self._frac = 0.6
+        self._on_change = on_change
+        self.setFixedHeight(22)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def set_frac(self, f: float):
+        self._frac = max(0.0, min(1.0, f)); self.update()
+
+    def _pos_to_frac(self, x: float) -> float:
+        x0, x1 = 28, self.width() - 32
+        return max(0.0, min(1.0, (x - x0) / max(1.0, (x1 - x0))))
+
+    def _commit(self):
+        if self._on_change:
+            self._on_change(self._frac)
+
+    def mousePressEvent(self, e):
+        self._frac = self._pos_to_frac(e.position().x()); self.update(); self._commit()
+
+    def mouseMoveEvent(self, e):
+        self._frac = self._pos_to_frac(e.position().x()); self.update()
+
+    def mouseReleaseEvent(self, e):
+        self._commit()
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         W, H = self.width(), self.height()
         y = H / 2
-        p.setPen(QPen(qcol(C.BORDER_B), 2))
-        p.drawLine(QPointF(4, y), QPointF(W - 4, y))
-        fx = 4 + (W - 8) * self._frac
-        p.setPen(QPen(qcol(C.PRI), 2))
-        p.drawLine(QPointF(4, y), QPointF(fx, y))
-        p.setBrush(QBrush(qcol(C.WHITE))); p.setPen(QPen(qcol(C.PRI), 1))
-        p.drawEllipse(QPointF(fx, y), 4, 4)
+        p.setPen(QPen(qcol(C.PRI), 1))
+        p.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        p.drawText(QRectF(0, 0, 26, H),
+                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, "VOL")
+        x0, x1 = 28, W - 32
+        p.setPen(QPen(qcol(C.BORDER_B), 3))
+        p.drawLine(QPointF(x0, y), QPointF(x1, y))
+        fx = x0 + (x1 - x0) * self._frac
+        p.setPen(QPen(qcol(C.PRI), 3))
+        p.drawLine(QPointF(x0, y), QPointF(fx, y))
+        p.setBrush(QBrush(qcol(C.WHITE))); p.setPen(QPen(qcol(C.PRI), 1.5))
+        p.drawEllipse(QPointF(fx, y), 5, 5)
+        p.setPen(QPen(qcol(C.TEXT_MED), 1))
+        p.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        p.drawText(QRectF(W - 32, 0, 32, H),
+                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
+                   f"{int(self._frac * 100)}%")
 
 
 class MarqueeLabel(QWidget):
@@ -1834,6 +1867,13 @@ class MainWindow(QMainWindow):
 
     # Now Playing transport — same engines JARVIS's voice commands use
     def _media_toggle(self):
+        # Optimistic icon flip for instant feedback — the now-playing watcher
+        # only re-polls every few seconds, so without this the ▮▮/▶ icon lags.
+        try:
+            _nowplaying.playing = not _nowplaying.playing
+            self._media_play_btn.setText("▮▮" if _nowplaying.playing else "▶")
+        except Exception:
+            pass
         threading.Thread(target=self._media_cmd, args=("toggle",), daemon=True).start()
 
     def _media_next(self):
@@ -1852,6 +1892,28 @@ class MainWindow(QMainWindow):
              "prev":   prev_track}[what]()
         except Exception as e:
             print(f"[UI] media {what} failed: {e}")
+
+    def _set_volume(self, frac: float):
+        vol = int(round(frac * 100))
+        threading.Thread(target=self._vol_cmd, args=(vol,), daemon=True).start()
+
+    @staticmethod
+    def _vol_cmd(vol: int):
+        try:
+            from actions.computer_settings import volume_set
+            volume_set(vol)
+        except Exception as e:
+            print(f"[UI] volume set failed: {e}")
+
+    @staticmethod
+    def _current_volume() -> float:
+        try:
+            out = subprocess.run(
+                ["osascript", "-e", "output volume of (get volume settings)"],
+                capture_output=True, text=True, timeout=2)
+            return max(0.0, min(1.0, int(out.stdout.strip()) / 100.0))
+        except Exception:
+            return 0.6
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -2109,8 +2171,9 @@ class MainWindow(QMainWindow):
         self._media_artist.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; border: none;")
         mpl.addWidget(self._media_artist)
 
-        self._media_seek = SeekBar(0.3)
-        mpl.addWidget(self._media_seek)
+        self._media_vol = VolumeSlider(on_change=self._set_volume)
+        self._media_vol.set_frac(self._current_volume())
+        mpl.addWidget(self._media_vol)
 
         btn_row = QHBoxLayout(); btn_row.setSpacing(6)
 
