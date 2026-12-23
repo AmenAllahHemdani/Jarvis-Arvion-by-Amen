@@ -38,7 +38,7 @@ BASE_DIR   = _base_dir()
 CONFIG_DIR = BASE_DIR / "config"
 API_FILE   = CONFIG_DIR / "api_keys.json"
 
-_DEFAULT_W, _DEFAULT_H = 1200, 760
+_DEFAULT_W, _DEFAULT_H = 1200, 940
 _MIN_W,     _MIN_H     = 1000, 620
 _LEFT_W  = 256
 _RIGHT_W = 340
@@ -826,7 +826,7 @@ class RingGauge(QWidget):
         self._value = 0.0       # 0–100
         self._text  = "--"
         self.setMinimumWidth(96)
-        self.setFixedHeight(112)
+        self.setFixedHeight(82)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def set_value(self, pct: float, text: str):
@@ -881,15 +881,15 @@ class RingGauge(QWidget):
 
         # label / value / sublabel stacked inside the dial
         p.setPen(QPen(qcol(C.TEXT_MED), 1))
-        p.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
-        p.drawText(QRectF(0, cy - r * 0.56, W, 14), Qt.AlignmentFlag.AlignCenter, self._label)
+        p.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        p.drawText(QRectF(0, cy - r * 0.66, W, 12), Qt.AlignmentFlag.AlignCenter, self._label)
         p.setPen(QPen(col if not na else qcol(C.TEXT_DIM), 1))
-        p.setFont(QFont("Courier New", 15, QFont.Weight.Bold))
-        p.drawText(QRectF(0, cy - 13, W, 26), Qt.AlignmentFlag.AlignCenter, self._text)
+        p.setFont(QFont("Courier New", 12, QFont.Weight.Bold))
+        p.drawText(QRectF(0, cy - 10, W, 20), Qt.AlignmentFlag.AlignCenter, self._text)
         if self._sub:
             p.setPen(QPen(qcol(C.TEXT_DIM), 1))
             p.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
-            p.drawText(QRectF(0, cy + r * 0.40, W, 12),
+            p.drawText(QRectF(0, cy + r * 0.58, W, 11),
                        Qt.AlignmentFlag.AlignCenter, self._sub)
 
 
@@ -900,7 +900,7 @@ class NetMeter(QWidget):
         super().__init__(parent)
         self._text = "NET: --"
         self._hist = [0.0] * 46
-        self.setFixedHeight(46)
+        self.setFixedHeight(40)
 
     def set_value(self, text: str, pct: float):
         self._text = text
@@ -2003,8 +2003,8 @@ class MainWindow(QMainWindow):
         content = QWidget()
         content.setStyleSheet(f"background: {C.DARK};")
         lay = QVBoxLayout(content)
-        lay.setContentsMargins(10, 10, 10, 10)
-        lay.setSpacing(8)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setSpacing(5)
 
         # --- JARVIS OS // ARVION AI pill ---
         pill = QLabel("⊚   JARVIS OS // ARVION AI")
@@ -2036,12 +2036,12 @@ class MainWindow(QMainWindow):
 
         # metric dials — framed cards, 2x2
         self._bar_cpu = RingGauge("CPU", C.PRI,  "CPU LOAD")
-        self._bar_mem = RingGauge("MEM", C.ACC,  "MEMORY LOAD")
+        self._bar_mem = RingGauge("MEM", C.ACC,  "MEM LOAD")
         self._bar_gpu = RingGauge("GPU", C.PRI,  "GPU LOAD")
         self._bar_tmp = RingGauge("TMP", C.ACC2, "SYS TEMP")
         gg = QGridLayout()
         gg.setContentsMargins(0, 2, 0, 2)
-        gg.setHorizontalSpacing(8); gg.setVerticalSpacing(8)
+        gg.setHorizontalSpacing(6); gg.setVerticalSpacing(6)
         gg.addWidget(self._bar_cpu, 0, 0); gg.addWidget(self._bar_mem, 0, 1)
         gg.addWidget(self._bar_gpu, 1, 0); gg.addWidget(self._bar_tmp, 1, 1)
         gw = QWidget(); gw.setStyleSheet("background: transparent;"); gw.setLayout(gg)
@@ -2091,7 +2091,7 @@ class MainWindow(QMainWindow):
             b = QPushButton(name)
             b.setCheckable(True); b.setChecked(on)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setFixedHeight(30)
+            b.setFixedHeight(24)
             b.setStyleSheet(tog_style)
             cg.addWidget(b, i // 2, i % 2)
             self._toggles[name] = b
@@ -2111,7 +2111,7 @@ class MainWindow(QMainWindow):
         mpl.addWidget(srcrow)
 
         self._media_art = QLabel("♪")
-        self._media_art.setFixedHeight(126)
+        self._media_art.setFixedHeight(84)
         self._media_art.setScaledContents(True)
         self._media_art.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._media_art.setStyleSheet(
