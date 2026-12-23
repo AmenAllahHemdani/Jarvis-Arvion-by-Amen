@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ARVION Reactor Core</title>
+<title>ARVION Instrument Dial</title>
 <style>
-  html,body{margin:0;height:100%;background:#040810;overflow:hidden}
+  html,body{margin:0;height:100%;background:#030b12;overflow:hidden}
   #c{display:block;width:100vw;height:100vh}
 </style>
 </head>
@@ -14,155 +14,151 @@
 <script>
 (function(){
   "use strict";
-  var cv = document.getElementById("c");
-  var ctx = cv.getContext("2d");
-  var W=0, H=0, cx=0, cy=0, R=0, dpr=Math.min(2, window.devicePixelRatio||1);
+  var cv=document.getElementById("c"), ctx=cv.getContext("2d");
+  var dpr=Math.min(2,window.devicePixelRatio||1);
+  var W=0,H=0,cx=0,cy=0,R=0,t=0,raf=0;
+  var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  // palette
+  var BG="#030b12", CY="#56c5dd", CYM="#32758a", CYF="rgba(50,117,138,",
+      RED="#ff315b", REDM="rgba(255,49,91,", TXT="#91aab7", GRID="rgba(49,90,105,0.09)";
+
+  // external state hooks (from PyQt ReactorView) — kept for API compatibility
+  var muted=false, speaking=false, state="IDLE";
+  window.setMuted=function(v){muted=!!v;}; window.setSpeaking=function(v){speaking=!!v;}; window.setState=function(v){state=String(v||"");};
 
   function resize(){
-    W = cv.clientWidth; H = cv.clientHeight;
-    cv.width = Math.max(2, W*dpr); cv.height = Math.max(2, H*dpr);
+    W=cv.clientWidth; H=cv.clientHeight;
+    cv.width=Math.max(2,W*dpr); cv.height=Math.max(2,H*dpr);
     ctx.setTransform(dpr,0,0,dpr,0,0);
-    cx = W/2; cy = H/2; R = Math.min(W,H)*0.30;
+    cx=W/2; cy=H/2; R=Math.min(W,H)*0.47;    // dial nearly fills the height
   }
-  window.addEventListener("resize", resize); resize();
+  window.addEventListener("resize",resize); resize();
 
-  // ---- external state hooks (called from PyQt) ----
-  var muted=false, speaking=false, state="INITIALISING";
-  window.setMuted    = function(v){ muted = !!v; };
-  window.setSpeaking = function(v){ speaking = !!v; };
-  window.setState    = function(v){ state = String(v||""); };
+  function pt(r,deg){ var a=(deg-90)*Math.PI/180; return [cx+Math.cos(a)*r, cy+Math.sin(a)*r]; }
+  function ring(r,color,w,a){ ctx.strokeStyle=color; ctx.globalAlpha=a==null?1:a; ctx.lineWidth=w||1;
+    ctx.beginPath(); ctx.arc(cx,cy,r,0,6.2832); ctx.stroke(); ctx.globalAlpha=1; }
+  function arc(r,d0,d1,color,w){ ctx.strokeStyle=color; ctx.lineWidth=w||1;
+    ctx.beginPath(); ctx.arc(cx,cy,r,(d0-90)*Math.PI/180,(d1-90)*Math.PI/180); ctx.stroke(); }
+  function dot(r,deg,rad,color){ var p=pt(r,deg); ctx.fillStyle=color; ctx.beginPath(); ctx.arc(p[0],p[1],rad,0,6.2832); ctx.fill(); }
+  function tiny(txt,r,deg,color,size){ var p=pt(r,deg); ctx.save(); ctx.translate(p[0],p[1]);
+    ctx.fillStyle=color; ctx.font=(size||8)+"px 'Share Tech Mono',monospace"; ctx.textAlign="center"; ctx.textBaseline="middle";
+    ctx.fillText(txt,0,0); ctx.restore(); }
 
-  // ---- ember/plasma particles ----
-  var P = [], N = 130;
-  function spawn(p){
-    var a = Math.random()*Math.PI*2;
-    p.a = a;
-    p.r = Math.random()*R*0.18;
-    p.va = (Math.random()-0.5)*0.015 + 0.004;   // slight swirl
-    p.vr = R*(0.0016 + Math.random()*0.0042);   // outward drift
-    p.life = 0; p.max = 60 + Math.random()*90;
-    p.sz = R*(0.03 + Math.random()*0.06);
-  }
-  for (var i=0;i<N;i++){ P.push({}); spawn(P[i]); }
-
-  var t = 0;
   function frame(){
-    t += 1;
-    var boost = speaking ? 1.5 : 1.0;
-    var dim   = muted ? 0.65 : 1.0;
+    t++;
+    var rot = reduce?0:t;
+    ctx.clearRect(0,0,W,H);
+    ctx.fillStyle=BG; ctx.fillRect(0,0,W,H);
+    ctx.lineCap="butt";
 
-    // motion-blur trail (keeps flowing plasma)
-    ctx.globalCompositeOperation = "source-over";
-    ctx.fillStyle = "rgba(4,8,16,0.18)";
-    ctx.fillRect(0,0,W,H);
+    /* ---------- background: square grid, crosshairs, corner brackets ---------- */
+    ctx.strokeStyle=GRID; ctx.lineWidth=1;
+    var g=42;
+    for(var x=(cx%g);x<W;x+=g){ ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
+    for(var y=(cy%g);y<H;y+=g){ ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(W,y); ctx.stroke(); }
+    // faint crosshair
+    ctx.strokeStyle=CYF+"0.14)"; ctx.lineWidth=1;
+    ctx.beginPath(); ctx.moveTo(cx-R*1.02,cy); ctx.lineTo(cx-R*0.34,cy);
+                     ctx.moveTo(cx+R*0.34,cy); ctx.lineTo(cx+R*1.02,cy);
+                     ctx.moveTo(cx,cy-R*1.02); ctx.lineTo(cx,cy-R*0.34);
+                     ctx.moveTo(cx,cy+R*0.34); ctx.lineTo(cx,cy+R*1.02); ctx.stroke();
+    // corner brackets
+    ctx.strokeStyle=CYF+"0.5)"; ctx.lineWidth=1.4;
+    var m=16,bl=22, cs=[[m,m,1,1],[W-m,m,-1,1],[m,H-m,1,-1],[W-m,H-m,-1,-1]];
+    cs.forEach(function(c){ ctx.beginPath(); ctx.moveTo(c[0],c[1]); ctx.lineTo(c[0]+c[2]*bl,c[1]);
+      ctx.moveTo(c[0],c[1]); ctx.lineTo(c[0],c[1]+c[3]*bl); ctx.stroke(); });
+    // small technical markings
+    ctx.fillStyle=CYF+"0.5)"; ctx.font="8px monospace"; ctx.textAlign="left";
+    ctx.fillText("SYS 0x1A  ·  DIAL CAL 00.00", m+30, m+6);
+    ctx.textAlign="right";
+    ctx.fillText("TELEMETRY LINK ·  SECURE", W-m-30, m+6);
 
-    // ===== additive plasma =====
-    ctx.globalCompositeOperation = "lighter";
-
-    // core bloom
-    var cg = ctx.createRadialGradient(cx,cy,0, cx,cy,R*1.15);
-    cg.addColorStop(0.00,"rgba(255,255,255,"+(0.95*dim)+")");
-    cg.addColorStop(0.12,"rgba(255,220,230,"+(0.75*dim)+")");
-    cg.addColorStop(0.34,"rgba(255,70,110,"+(0.40*dim)+")");
-    cg.addColorStop(0.70,"rgba(190,24,64,"+(0.16*dim)+")");
-    cg.addColorStop(1.00,"rgba(120,10,40,0)");
-    ctx.fillStyle = cg;
-    ctx.beginPath(); ctx.arc(cx,cy,R*1.15,0,7); ctx.fill();
-
-    // embers
-    for (var i=0;i<N;i++){
-      var p=P[i];
-      p.a += p.va; p.r += p.vr*boost; p.life++;
-      if (p.life>p.max || p.r>R*1.05){ spawn(p); continue; }
-      var x = cx + Math.cos(p.a)*p.r;
-      var y = cy + Math.sin(p.a)*p.r;
-      var k = 1 - p.life/p.max;              // fade
-      var tr = p.r/R;                        // hot->cool outward
-      var rr = 255;
-      var gg = Math.round(235 - 170*tr);
-      var bb = Math.round(210 - 150*tr);
-      var al = (0.05 + 0.18*k) * dim * boost;
-      var g = ctx.createRadialGradient(x,y,0, x,y,p.sz);
-      g.addColorStop(0,"rgba("+rr+","+gg+","+bb+","+al+")");
-      g.addColorStop(1,"rgba("+rr+","+gg+","+bb+",0)");
-      ctx.fillStyle=g;
-      ctx.beginPath(); ctx.arc(x,y,p.sz,0,7); ctx.fill();
+    /* ---------- CYAN OUTER DIAL ---------- */
+    // 1. perimeter
+    ring(R, CYM, 1.2, 0.9);
+    ring(R*0.995, CYF+"0.25)", 1, 1);
+    // 2. dense tick scale + degree labels
+    for(var d=0; d<360; d+=2){
+      var major=(d%30===0), med=(d%10===0);
+      var r1=R, r2=R-(major?11:med?7:3.5);
+      var p1=pt(r1,d), p2=pt(r2,d);
+      ctx.strokeStyle = major? CY : CYF+(med?"0.55)":"0.32)");
+      ctx.lineWidth = major?1.3:1;
+      ctx.beginPath(); ctx.moveTo(p1[0],p1[1]); ctx.lineTo(p2[0],p2[1]); ctx.stroke();
+      if(major){ tiny(("00"+d).slice(-3), R*0.9, d, CYM, 9); }
     }
+    // 3. fine concentric rings (some incomplete) + markers + annotations
+    ring(R*0.84, CYF+"0.45)", 1, 1);
+    // rotating marker sub-ring
+    for(var k=0;k<36;k++){ var dd=k*10 + rot*0.05; var big=(k%6===0);
+      dot(R*0.79, dd, big?1.6:1.0, big?CY:CYF+"0.4)"); }
+    arc(R*0.72, -46+rot*0.03, 208+rot*0.03, CY, 1.3);   // incomplete arc
+    dot(R*0.72,-46+rot*0.03,2,CY); dot(R*0.72,208+rot*0.03,2,CY);
+    arc(R*0.72, 232, 318, CYF+"0.5)", 1);
+    ring(R*0.63, CYF+"0.3)", 1, 1);
+    arc(R*0.55, 70-rot*0.04, 300-rot*0.04, CYF+"0.6)", 1);
+    // technical annotations
+    ctx.fillStyle=CYF+"0.55)"; ctx.font="8px monospace";
+    [[R*0.84,18,"R-04"],[R*0.72,120,"ø 72.0"],[R*0.72,300,"SCAN"],[R*0.63,250,"0xA4"],[R*0.55,160,"Δ00.0"]]
+      .forEach(function(a){ tiny(a[2],a[0],a[1],CYF+"0.6)",8); });
 
-    // flame wisps
-    var wisps = 20;
-    for (var w=0;w<wisps;w++){
-      var a0 = w/wisps*Math.PI*2 + t*0.004;
-      var fl = 0.5+0.5*Math.sin(w*2.3 + t*0.07);
-      var rr2 = R*(0.5 + 0.6*fl);
-      var mx = cx + Math.cos(a0+0.3)*rr2*0.55;
-      var my = cy + Math.sin(a0+0.3)*rr2*0.55;
-      ctx.strokeStyle = "rgba(255,170,190,"+((0.10+0.22*fl)*dim)+")";
-      ctx.lineWidth = 1.3;
-      ctx.beginPath(); ctx.moveTo(cx,cy);
-      ctx.quadraticCurveTo(mx,my, cx+Math.cos(a0)*rr2, cy+Math.sin(a0)*rr2);
-      ctx.stroke();
-    }
+    /* ---------- RED INNER INSTRUMENT ASSEMBLY ---------- */
+    var Rr=R*0.33;
+    ring(Rr, REDM+"0.9)", 1.3, 1);
+    // segmented (dashed) arc, rotating
+    var seg=18, segGap=4;
+    ctx.strokeStyle=RED; ctx.lineWidth=2;
+    for(var s=0;s<360;s+=(360/seg)){ arc(R*0.29, s+rot*0.08, s+(360/seg)-segGap+rot*0.08, RED, 2); }
+    ring(R*0.255, REDM+"0.7)", 1, 1);
+    // tiny radial ticks around the assembly
+    for(var rt=0; rt<360; rt+=6){ var q1=pt(Rr-1,rt), q2=pt(Rr-(rt%30===0?6:3),rt);
+      ctx.strokeStyle=REDM+(rt%30===0?"0.9)":"0.45)"); ctx.lineWidth=1;
+      ctx.beginPath(); ctx.moveTo(q1[0],q1[1]); ctx.lineTo(q2[0],q2[1]); ctx.stroke(); }
+    // sparse radial spokes (rotating slowly)
+    for(var sp=0; sp<6; sp++){ var sd=sp*60 - rot*0.05; var a1=pt(R*0.22,sd), a2=pt(Rr-2,sd);
+      ctx.strokeStyle=REDM+"0.5)"; ctx.lineWidth=1;
+      ctx.beginPath(); ctx.moveTo(a1[0],a1[1]); ctx.lineTo(a2[0],a2[1]); ctx.stroke(); }
 
-    // ===== overlays (normal blending) =====
-    ctx.globalCompositeOperation = "source-over";
-    var rot = t*0.006;
-    var grid = "rgba(255,210,222,";
+    /* ---------- RED CORE SPHERE ---------- */
+    var pulse = reduce?0:Math.sin(t*0.03);
+    var Rc=R*0.20*(1+0.015*pulse);
+    // restrained glow
+    var gg=ctx.createRadialGradient(cx,cy,0,cx,cy,Rc*1.35);
+    gg.addColorStop(0,"rgba(255,80,110,"+(0.22+0.05*pulse)+")");
+    gg.addColorStop(0.55,"rgba(255,49,91,0.10)");
+    gg.addColorStop(1,"rgba(255,49,91,0)");
+    ctx.fillStyle=gg; ctx.beginPath(); ctx.arc(cx,cy,Rc*1.35,0,6.2832); ctx.fill();
+    // wireframe sphere — parallels (flattened) + meridians (rotating)
+    var srot = rot*0.1 * Math.PI/180;
+    ctx.strokeStyle="rgba(255,120,150,0.5)"; ctx.lineWidth=1;
+    for(var f=-0.72;f<=0.72;f+=0.36){ var rw=Rc*Math.sqrt(Math.max(0,1-f*f));
+      ctx.beginPath(); ctx.ellipse(cx,cy+Rc*f,rw,rw*0.26,0,0,6.2832); ctx.stroke(); }
+    for(var mi=0;mi<5;mi++){ var ang=mi/5*Math.PI+srot, rx=Math.abs(Rc*Math.cos(ang));
+      ctx.strokeStyle="rgba(255,120,150,"+(0.25+0.3*Math.abs(Math.cos(ang)))+")";
+      ctx.beginPath(); ctx.ellipse(cx,cy,rx,Rc,0,0,6.2832); ctx.stroke(); }
+    ctx.strokeStyle="rgba(255,120,150,0.6)"; ctx.lineWidth=1.1;
+    ctx.beginPath(); ctx.arc(cx,cy,Rc,0,6.2832); ctx.stroke();
+    // a couple of fine tilted orbital lines
+    ctx.strokeStyle="rgba(255,150,175,0.45)"; ctx.lineWidth=1;
+    ctx.save(); ctx.translate(cx,cy); ctx.rotate(srot*1.4);
+    ctx.beginPath(); ctx.ellipse(0,0,Rc*1.02,Rc*0.34,0,0,6.2832); ctx.stroke();
+    ctx.rotate(1.1); ctx.beginPath(); ctx.ellipse(0,0,Rc*0.96,Rc*0.4,0,0,6.2832); ctx.stroke(); ctx.restore();
+    // small bright nodes on the sphere
+    for(var nf=-0.6;nf<=0.6;nf+=0.6){ var nrw=Rc*Math.sqrt(Math.max(0,1-nf*nf));
+      for(var nm=0;nm<4;nm++){ var na=nm*1.5708+srot*1.3;
+        var nx=cx+nrw*Math.cos(na), ny=cy+Rc*nf+nrw*Math.sin(na)*0.26;
+        ctx.fillStyle="rgba(255,180,200,0.9)"; ctx.beginPath(); ctx.arc(nx,ny,1.4,0,6.2832); ctx.fill(); } }
+    // tiny white-hot center (small, not a big blob)
+    var wc=R*0.028*(1+0.06*pulse);
+    var wg=ctx.createRadialGradient(cx,cy,0,cx,cy,wc*2.2);
+    wg.addColorStop(0,"rgba(255,255,255,0.95)"); wg.addColorStop(0.5,"rgba(255,220,230,0.5)"); wg.addColorStop(1,"rgba(255,120,150,0)");
+    ctx.fillStyle=wg; ctx.beginPath(); ctx.arc(cx,cy,wc*2.2,0,6.2832); ctx.fill();
+    ctx.fillStyle="#fff"; ctx.beginPath(); ctx.arc(cx,cy,wc*0.7,0,6.2832); ctx.fill();
 
-    // wireframe globe — parallels
-    for (var f=-0.8; f<=0.8; f+=0.2){
-      var rw = R*Math.sqrt(Math.max(0,1-f*f));
-      var ry = rw*0.26, yo = R*f;
-      ctx.strokeStyle = grid + (Math.abs(f)<0.01?0.42:0.26)+")";
-      ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.ellipse(cx, cy+yo, rw, ry, 0, 0, 7); ctx.stroke();
-    }
-    // meridians
-    for (var m=0;m<6;m++){
-      var ang = m/6*Math.PI + rot;
-      var rx = Math.abs(R*Math.cos(ang));
-      ctx.strokeStyle = grid + (0.18+0.22*Math.abs(Math.cos(ang)))+")";
-      ctx.beginPath(); ctx.ellipse(cx, cy, rx, R, 0, 0, 7); ctx.stroke();
-    }
-    // sphere outline
-    ctx.strokeStyle = grid+"0.5)"; ctx.lineWidth=1.2;
-    ctx.beginPath(); ctx.arc(cx,cy,R,0,7); ctx.stroke();
-
-    // blue nodes on the globe
-    for (var f2=-0.7; f2<=0.7; f2+=0.35){
-      var rw2 = R*Math.sqrt(Math.max(0,1-f2*f2)), yo2=R*f2;
-      for (var mi=0;mi<4;mi++){
-        var an = mi*Math.PI/2 + rot*1.3;
-        var nx = cx + rw2*Math.cos(an);
-        var ny = cy + yo2 + rw2*Math.sin(an)*0.26;
-        var depth = 0.5+0.5*Math.sin(an);
-        ctx.fillStyle = "rgba(90,170,255,"+(0.35+0.5*depth)+")";
-        ctx.beginPath(); ctx.arc(nx,ny,2.4,0,7); ctx.fill();
-        ctx.fillStyle = "rgba(205,232,255,"+(0.3+0.4*depth)+")";
-        ctx.beginPath(); ctx.arc(nx,ny,1.0,0,7); ctx.fill();
-      }
-    }
-
-    // concentric crimson rings
-    var pulse = 1 + 0.015*Math.sin(t*0.05);
-    ctx.globalCompositeOperation = "lighter";
-    [1.35,1.62,1.95].forEach(function(mm,idx){
-      ctx.strokeStyle = "rgba(255,40,86,"+((idx===0?0.55:0.3)*dim)+")";
-      ctx.lineWidth = idx===0?2.2:1.4;
-      ctx.beginPath(); ctx.arc(cx,cy,R*mm*pulse,0,7); ctx.stroke();
-    });
-    // white-hot nucleus
-    var np = R*(0.12 + 0.015*Math.sin(t*0.08));
-    var ng = ctx.createRadialGradient(cx,cy,0, cx,cy,np*2.4);
-    ng.addColorStop(0,"rgba(255,255,255,"+(0.95*dim)+")");
-    ng.addColorStop(0.5,"rgba(255,210,225,"+(0.5*dim)+")");
-    ng.addColorStop(1,"rgba(255,120,150,0)");
-    ctx.fillStyle = ng;
-    ctx.beginPath(); ctx.arc(cx,cy,np*2.4,0,7); ctx.fill();
-
-    requestAnimationFrame(frame);
+    if(!reduce) raf=requestAnimationFrame(frame);
   }
-  requestAnimationFrame(frame);
+  frame();                       // draw at least one static (idle-correct) frame
 })();
 </script>
 </body>
