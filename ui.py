@@ -628,6 +628,17 @@ class HudCanvas(QWidget):
             p.drawLine(QPointF(cx + math.cos(a) * R * 0.74, cy + math.sin(a) * R * 0.74),
                        QPointF(cx + math.cos(a) * R * 0.52, cy + math.sin(a) * R * 0.52))
 
+        # bright energy sweep rotating around the housing rim
+        p.setPen(QPen(qcol(C.WHITE, min(255, int(80 + self._halo))), 2.5))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawArc(QRectF(cx - R, cy - R, R * 2, R * 2),
+                  int(-self._scan * 1.3 * 16), int(46 * 16))
+        # bright caps at every 3rd coil end
+        p.setPen(Qt.PenStyle.NoPen); p.setBrush(QBrush(qcol(C.WHITE, 210)))
+        for k in range(0, n_coil, 3):
+            a = math.radians(k * seg + rot)
+            p.drawEllipse(QPointF(cx + math.cos(a) * cr, cy + math.sin(a) * cr), 2.2, 2.2)
+
         if self._face_px:
             # circular portrait set in a crimson housing
             pr = R * 0.5
@@ -663,16 +674,36 @@ class HudCanvas(QWidget):
                 p.setPen(QPen(qcol(C.CRIMSON, a_e), w_e)); p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawEllipse(QPointF(cx, cy), s, s)
 
-            # nested inner ring outline
-            p.setPen(QPen(qcol(C.WHITE, 170), 1)); p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawEllipse(QPointF(cx, cy), s * 0.5, s * 0.5)
+            # concentric lens rings
+            for lr, la in [(0.72, 110), (0.50, 165), (0.30, 210)]:
+                p.setPen(QPen(qcol(C.WHITE, la), 1)); p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawEllipse(QPointF(cx, cy), s * lr, s * lr)
 
-            # white-hot center
-            hp = QRadialGradient(cx, cy, s * 0.4)
+            # flickering energy filaments radiating from the core
+            fil_n = 12
+            for k in range(fil_n):
+                a  = math.radians(k * (360 / fil_n) + self._tick * 0.5)
+                fa = 50 + int(160 * (0.5 + 0.5 * math.sin(k * 1.3 + self._tick * 0.22)))
+                p.setPen(QPen(qcol(C.WHITE, min(220, fa)), 1))
+                p.drawLine(
+                    QPointF(cx + math.cos(a) * s * 0.20, cy + math.sin(a) * s * 0.20),
+                    QPointF(cx + math.cos(a) * s * 0.64, cy + math.sin(a) * s * 0.64))
+
+            # pulsing white-hot center (breathing)
+            pulse = 0.40 + 0.07 * math.sin(self._tick * 0.12)
+            hp = QRadialGradient(cx, cy, s * pulse)
             hp.setColorAt(0.0, QColor(255, 255, 255, 255))
+            hp.setColorAt(0.55, QColor(255, 196, 210, 180))
             hp.setColorAt(1.0, QColor(255, 120, 150, 0))
             p.setBrush(QBrush(hp)); p.setPen(Qt.PenStyle.NoPen)
-            p.drawEllipse(QPointF(cx, cy), s * 0.4, s * 0.4)
+            p.drawEllipse(QPointF(cx, cy), s * pulse, s * pulse)
+
+            # glossy specular highlight (upper-left — gives a 3-D orb feel)
+            sp = QRadialGradient(cx - s * 0.24, cy - s * 0.28, s * 0.34)
+            sp.setColorAt(0.0, QColor(255, 255, 255, 170))
+            sp.setColorAt(1.0, QColor(255, 255, 255, 0))
+            p.setBrush(QBrush(sp)); p.setPen(Qt.PenStyle.NoPen)
+            p.drawEllipse(QPointF(cx - s * 0.24, cy - s * 0.28), s * 0.34, s * 0.34)
 
         # nameplate below the reactor
         p.setPen(QPen(qcol(C.WHITE, min(220, int(70 + self._halo * 1.6))), 1))
