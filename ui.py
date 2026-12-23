@@ -1073,7 +1073,7 @@ class LogWidget(QTextEdit):
         self._sig.emit(text)
 
     def _enqueue(self, text: str):
-        self._queue.append(text)
+        self._queue.append(time.strftime("[%H:%M:%S] ") + text)
         if not self._typing:
             self._next()
 
@@ -1084,7 +1084,7 @@ class LogWidget(QTextEdit):
         self._typing = True
         self._text   = self._queue.pop(0)
         self._pos    = 0
-        tl = self._text.lower()
+        tl = self._text.split("] ", 1)[-1].lower()
         if   tl.startswith("you:"):    self._tag = "you"
         elif tl.startswith("jarvis:"): self._tag = "ai"
         elif tl.startswith("file:"):   self._tag = "file"
@@ -1948,6 +1948,36 @@ class MainWindow(QMainWindow):
         except Exception as e:
             print(f"[UI] silent mode failed: {e}")
 
+    def _chat_bubble(self, role: str, text: str) -> QWidget:
+        row = QWidget(); row.setStyleSheet("background: transparent;")
+        hl = QHBoxLayout(row); hl.setContentsMargins(0, 0, 0, 0); hl.setSpacing(5)
+        bub = QLabel(text); bub.setWordWrap(True)
+        bub.setFont(QFont("Courier New", 8))
+        bub.setMaximumWidth(_RIGHT_W - 74)
+        if role == "user":
+            bub.setStyleSheet(
+                f"color: {C.WHITE}; background: {C.PRI_GHO};"
+                f" border: 1px solid {C.BORDER_B}; border-radius: 9px; padding: 6px 9px;")
+            hl.addStretch(); hl.addWidget(bub)
+        else:
+            av = QLabel("◉"); av.setFixedWidth(16)
+            av.setFont(QFont("Courier New", 11, QFont.Weight.Bold))
+            av.setAlignment(Qt.AlignmentFlag.AlignTop)
+            av.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+            bub.setStyleSheet(
+                f"color: {C.TEXT}; background: {C.PANEL2};"
+                f" border: 1px solid {C.BORDER_A}; border-radius: 9px; padding: 6px 9px;")
+            hl.addWidget(av); hl.addWidget(bub); hl.addStretch()
+        return row
+
+    def _add_chat(self, role: str, text: str):
+        if not hasattr(self, "_chat_lay"):
+            return
+        self._chat_lay.insertWidget(self._chat_lay.count() - 1,
+                                    self._chat_bubble(role, text))
+        QTimer.singleShot(0, lambda: self._chat_scroll.verticalScrollBar().setValue(
+            self._chat_scroll.verticalScrollBar().maximum()))
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         picker = getattr(self, "_picker", None)
@@ -2040,7 +2070,17 @@ class MainWindow(QMainWindow):
             l.setStyleSheet(f"color: {color}; background: transparent;")
             return l
 
-        lay.addWidget(_badge("ARVION", C.PRI_DIM))
+        left = QHBoxLayout(); left.setSpacing(8)
+        brand = _badge("⬡ ARVION", C.PRI)
+        brand.setFont(QFont("Courier New", 11, QFont.Weight.Bold))
+        left.addWidget(brand)
+        pill = QLabel("SYSTEM: ONLINE")
+        pill.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        pill.setStyleSheet(
+            f"color: {C.GREEN}; background: {C.PANEL2};"
+            f" border: 1px solid {C.GREEN_D}; border-radius: 9px; padding: 2px 8px;")
+        left.addWidget(pill)
+        lay.addLayout(left)
         lay.addStretch()
 
         mid = QVBoxLayout(); mid.setSpacing(1)
@@ -2049,7 +2089,7 @@ class MainWindow(QMainWindow):
         title.setFont(QFont("Courier New", 17, QFont.Weight.Bold))
         title.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         mid.addWidget(title)
-        sub = QLabel("Just A Rather Very Intelligent System")
+        sub = QLabel("JUST A RATHER VERY INTELLIGENT SYSTEM  //  ARVION AI CORE v4.2")
         sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
         sub.setFont(QFont("Courier New", 7))
         sub.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent;")
@@ -2068,6 +2108,11 @@ class MainWindow(QMainWindow):
         self._date_lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
         self._date_lbl.setAlignment(Qt.AlignmentFlag.AlignRight)
         right_col.addWidget(self._date_lbl)
+        link = QLabel("◂▸ SECURE LINK // 242 ms")
+        link.setFont(QFont("Courier New", 7))
+        link.setStyleSheet(f"color: {C.GREEN_D}; background: transparent;")
+        link.setAlignment(Qt.AlignmentFlag.AlignRight)
+        right_col.addWidget(link)
         lay.addLayout(right_col)
         return w
 
@@ -2261,9 +2306,9 @@ class MainWindow(QMainWindow):
                 f"border: 1px solid {C.BORDER_A}; border-radius: 4px; padding: 4px 2px;")
             return lbl
 
-        self._badge_core   = _badge("AI CORE\nBOOTING", C.ACC2)
-        self._badge_bridge = _badge("BRIDGE\n—",        C.TEXT_DIM)
-        self._badge_model  = _badge("MODEL\n—",         C.TEXT_DIM)
+        self._badge_core   = _badge("AI CORE\nACTIVE",   C.GREEN)
+        self._badge_bridge = _badge("SYSTEM\nLOCAL",     C.GREEN)
+        self._badge_model  = _badge("MODEL\n2.1-FLASH",  C.PRI)
         brow = QHBoxLayout(); brow.setSpacing(5)
         for b in (self._badge_core, self._badge_bridge, self._badge_model):
             brow.addWidget(b)
@@ -2306,7 +2351,31 @@ class MainWindow(QMainWindow):
 
         lay.addWidget(_sec("ACTIVITY LOG"))
         self._log = LogWidget()
-        lay.addWidget(self._log, stretch=1)
+        self._log.setFixedHeight(104)
+        lay.addWidget(self._log)
+
+        # ── CONVERSATION / CHAT ──
+        lay.addWidget(_sec("CONVERSATION / CHAT"))
+        chat_scroll = QScrollArea()
+        chat_scroll.setWidgetResizable(True)
+        chat_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        chat_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        chat_scroll.setStyleSheet(
+            f"QScrollArea {{ background: {C.PANEL}; border: 1px solid {C.BORDER};"
+            f" border-radius: 4px; }}"
+            f"QScrollBar:vertical {{ background: {C.BG}; width: 8px; border: none; }}"
+            f"QScrollBar::handle:vertical {{ background: {C.BORDER_B};"
+            f" border-radius: 4px; min-height: 20px; }}")
+        chat_body = QWidget(); chat_body.setStyleSheet("background: transparent;")
+        self._chat_lay = QVBoxLayout(chat_body)
+        self._chat_lay.setContentsMargins(8, 8, 8, 8); self._chat_lay.setSpacing(8)
+        self._chat_lay.addStretch()
+        chat_scroll.setWidget(chat_body)
+        self._chat_scroll = chat_scroll
+        lay.addWidget(chat_scroll, stretch=1)
+        self._add_chat("user", "ARVION, run system diagnostic and prepare flight dashboard.")
+        self._add_chat("ai", "Diagnostics complete, sir. CPU at 28%, systems stable. "
+                             "Flight dashboard initialized on secondary display.")
 
         # ── suggestion / offer card (hidden until Jarvis offers something) ──
         self._offer_card = QFrame()
