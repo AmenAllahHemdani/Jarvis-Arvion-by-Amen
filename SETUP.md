@@ -65,9 +65,15 @@ Then fill in:
 | `telegram_webhook_*` | Optional 24/7 mode | Cloudflare Worker — see `deploy/` |
 | `wake_word` | Optional | `true` to enable on-device "Hey Jarvis" standby mode |
 | `ollama_model` | Optional | e.g. `"llama3.2"` — offline brain model |
+| `mic_device` | Optional | `"builtin"` (default) captures from the built-in mic so **Bluetooth headphone music stays hi-fi** (A2DP) instead of dropping to call quality (HFP). `"default"` uses the system mic; or a device-name substring. |
+| `barge_in_rms` | Optional | Loudness (int16 RMS, default `2200`) to interrupt JARVIS by talking over him **when on headphones**. Lower = easier to interrupt. On built-in speakers the mic is fully gated during speech (no interrupt) to keep his voice smooth. |
 
 > If `gemini_api_key` is empty, the HUD shows a setup overlay on first launch
 > where you can paste the keys instead.
+
+**Voice audio notes (macOS):**
+- **Bluetooth music stays crisp** while JARVIS listens — he captures from the built-in mic, so your headset stays output-only (hi-fi). If you'd rather speak through the headset mic, set `"mic_device": "default"` (music quality will drop while the mic is open — that's a macOS limitation, not JARVIS).
+- **No stutter on speakers** — when sound plays through the built-in speakers, his voice would echo into the mic and make him stutter, so the mic is muted while he talks and reopens when he finishes. On headphones there's no echo, so you can interrupt him by talking over him ("shut up").
 
 ---
 

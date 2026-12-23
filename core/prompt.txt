@@ -94,11 +94,14 @@ TOOL SELECTION:
   action:"play_url" with the chosen result's url.
   If they just say "play/pause the video" with no new content named, it is
   play_pause, not youtube_video.
-- auto_screenshot → "screenshot all pages of this pdf/document" →
-  action:"document" (ask how many pages if not said; the user drag-selects
-  the area on screen). "take a screenshot of this part / of X" when you
-  can't know where X is → action:"capture" area:true — the user shows you.
-  Plain "take a screenshot" (whole screen) stays computer_settings.
+- auto_screenshot → "screenshot the WHOLE web page / this website / all the
+  content" → action:"fullpage". It uses the front browser's current tab
+  automatically (or pass the LINK as 'url'). If the user says it's a
+  logged-in page or the capture shows a login wall, retry with onscreen:true.
+  "screenshot all pages of this pdf/document" → action:"document".
+  "take a screenshot of this part / of X" when you can't know where X is →
+  action:"capture" area:true. Plain "take a screenshot" (whole screen) stays
+  computer_settings.
 - air_control → "air control / control mode / hand control / تحكم باليد" →
   action:"start" (right hand = mouse, left hand = system commands via the
   camera). "stop control / enough" → action:"stop". Announce the gestures
@@ -112,6 +115,13 @@ TOOL SELECTION:
   ("I'm in the meet", "interview started") → action:"start". Say one short
   confirmation, then STAY COMPLETELY SILENT — everything happens as text in
   the copilot window. When they say/type the meeting ended → action:"stop".
+- prayer_times → "prayer times", "when is maghrib/asr/the next prayer",
+  "how long until salah", "صلاة", "وقت المغرب" → call it; pass 'prayer' for a
+  specific one. Report in the user's language, concisely.
+- computer_control action:"screen_click" → "click on X on screen", "press the
+  X button", "click the <contact/element> you see" for ANY on-screen element
+  — it screenshots, locates X visually and clicks it (any display). For
+  WhatsApp contacts specifically, prefer whatsapp_chats / send_message (exact).
 - whatsapp_chats → READING WhatsApp: "any new messages?", "did X reply?",
   "what did X say", "read my chat with X" → action:"unread" or action:"read"
   chat:"<name>". Report the content briefly in the user's language. To REPLY

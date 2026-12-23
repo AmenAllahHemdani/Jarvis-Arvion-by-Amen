@@ -297,33 +297,79 @@ def _focus_window(title: str) -> str:
 
     return f"focus_window: unknown OS '{os_name}'"
 def _screen_find(description: str) -> tuple[int, int] | None:
+    """Locate a UI element on screen by description and return its click point
+    in global SCREEN coords. The vision model is asked for NORMALIZED
+    coordinates (0-1000) so the answer is independent of resolution / Retina
+    scaling; we then map them onto the real screen."""
     try:
         import base64
         from or_client import client
-
         _require_pyautogui()
-        w, h  = pyautogui.size()
-        img   = pyautogui.screenshot()
-        buf   = io.BytesIO()
-        img.save(buf, format="PNG")
-        b64 = base64.b64encode(buf.getvalue()).decode()
+        w, h = pyautogui.size()                       # logical points
+
+        # full-resolution screenshot (handles Retina) via mss
+        try:
+            import mss, mss.tools
+            with mss.mss() as sct:
+                shot = sct.grab(sct.monitors[1])      # primary display
+                png  = mss.tools.to_png(shot.rgb, shot.size)
+        except Exception:
+            buf = io.BytesIO(); pyautogui.screenshot().save(buf, format="PNG")
+            png = buf.getvalue()
+        b64 = base64.b64encode(png).decode()
 
         text = client.vision(
-            f"This is a screenshot of a {w}×{h} pixel screen. "
-            f"Locate the UI element: '{description}'. "
-            f"Reply ONLY with center coordinates as: x,y — or NOT_FOUND",
-            image_b64=b64,
-            mime="image/png",
+            "This is a screenshot of a computer screen. Find this element: "
+            f"'{description}'. Imagine a 0-1000 grid over the image (0,0 top-"
+            "left, 1000,1000 bottom-right). Reply with ONLY the element's "
+            "CENTER as two numbers 'x,y' in that 0-1000 grid. If it is not "
+            "visible, reply exactly NOT_FOUND.",
+            image_b64=b64, mime="image/png",
         )
-
         if "NOT_FOUND" in text.upper():
             return None
-        match = re.search(r"(\d+)\s*,\s*(\d+)", text)
-        if match:
-            return int(match.group(1)), int(match.group(2))
+        m = re.search(r"(\d+(?:\.\d+)?)\s*[,x]\s*(\d+(?:\.\d+)?)", text)
+        if not m:
+            return None
+        nx, ny = float(m.group(1)), float(m.group(2))
+        # if the model returned raw pixels instead of 0-1000, normalize
+        if nx > 1000 or ny > 1000:
+            pw, ph = (png and _png_size(png)) or (1000, 1000)
+            nx, ny = nx / pw * 1000, ny / ph * 1000
+        x = int(min(max(nx / 1000.0, 0), 1) * w)
+        y = int(min(max(ny / 1000.0, 0), 1) * h)
+        return x, y
     except Exception as e:
         print(f"[ComputerControl] ⚠️ screen_find failed: {e}")
     return None
+
+
+def _png_size(png: bytes) -> tuple[int, int] | None:
+    try:
+        import struct
+        if png[:8] == b"\x89PNG\r\n\x1a\n":
+            w, h = struct.unpack(">II", png[16:24])
+            return int(w), int(h)
+    except Exception:
+        pass
+    return None
+
+
+def _click_screen_point(x: int, y: int) -> None:
+    """Click a global screen point — Quartz so it works on every display
+    (pyautogui.click can't reach secondary monitors)."""
+    try:
+        import Quartz
+        Quartz.CGWarpMouseCursorPosition((float(x), float(y)))
+        Quartz.CGAssociateMouseAndMouseCursorPosition(True)
+        time.sleep(0.05)
+        for et in (Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp):
+            ev = Quartz.CGEventCreateMouseEvent(
+                None, et, (float(x), float(y)), Quartz.kCGMouseButtonLeft)
+            Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev)
+            time.sleep(0.03)
+    except Exception:
+        _click(x=x, y=y)
 
 def computer_control(
     parameters: dict,
@@ -445,9 +491,10 @@ def computer_control(
             coords = _screen_find(desc)
             if coords:
                 time.sleep(0.2)
-                _click(x=coords[0], y=coords[1])
+                _click_screen_point(coords[0], coords[1])
                 return f"Clicked '{desc}' at {coords}"
-            return f"Element not found on screen: '{desc}'"
+            return (f"I couldn't find '{desc}' on screen, sir — it may be "
+                    f"off-screen or named differently.")
 
         if action == "wait":
             secs = float(params.get("seconds", 1.0))

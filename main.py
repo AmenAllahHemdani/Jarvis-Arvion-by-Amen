@@ -340,20 +340,47 @@ TOOL_DECLARATIONS = [
         }
     },
     {
-        "name": "auto_screenshot",
+        "name": "prayer_times",
         "description": (
-            "Screenshots, including AUTOMATED MULTI-PAGE capture. "
-            "action 'document': shoots every page of the document on screen "
-            "— the user drag-selects the area once, then Jarvis shoots, "
-            "presses next-page, shoots… (needs 'pages' — ask the user how "
-            "many if unknown). action 'capture': one screenshot, full "
-            "screen, or area=true to let the user drag-select what to shoot "
-            "(use this when you don't know where the target is)."
+            "Islamic prayer times (الفجر/الظهر/العصر/المغرب/العشاء) for the "
+            "user's city. Use for 'prayer times', 'when is maghrib/asr', "
+            "'how long until the next prayer', 'what time is the next salah'. "
+            "Defaults to the user's saved city (Tunisia). Pass 'prayer' for a "
+            "specific one."
         ),
         "parameters": {
             "type": "OBJECT",
             "properties": {
-                "action":      {"type": "STRING", "description": "capture | document"},
+                "prayer":  {"type": "STRING", "description": "A specific prayer: fajr | dhuhr | asr | maghrib | isha (optional)"},
+                "city":    {"type": "STRING", "description": "City (optional, defaults to the user's)"},
+                "country": {"type": "STRING", "description": "Country (optional)"},
+            },
+            "required": []
+        }
+    },
+    {
+        "name": "auto_screenshot",
+        "description": (
+            "Screenshots, including automated multi-capture. "
+            "action 'fullpage': capture a WHOLE web page as one tall image "
+            "(auto-split into several images if very long). It reads the "
+            "front browser's current tab automatically (or pass a LINK as "
+            "'url') and captures the entire page reliably. Use for "
+            "'screenshot the whole page / this website / this link / all the "
+            "content'. For a LOGGED-IN page the headless capture can't see, "
+            "pass onscreen=true to scroll-capture what's on screen instead. "
+            "action 'document': every page of a PDF/document — drag-select "
+            "once, then Jarvis shoots and presses next-page (needs 'pages'). "
+            "action 'capture': one screenshot, full screen, or area=true to "
+            "drag-select a region."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action":      {"type": "STRING", "description": "capture | document | fullpage"},
+                "url":         {"type": "STRING", "description": "Web page link to full-page screenshot (fullpage). If omitted, the front browser tab is used."},
+                "onscreen":    {"type": "BOOLEAN", "description": "fullpage: true → scroll-capture what's on screen (for logged-in pages), instead of loading the URL headless"},
+                "slice_height":{"type": "INTEGER", "description": "Optional: height per image when a tall page is split (default 1800)"},
                 "pages":       {"type": "INTEGER", "description": "Number of pages to capture (document)"},
                 "name":        {"type": "STRING", "description": "Base name for the files/folder"},
                 "area":        {"type": "BOOLEAN", "description": "true → user drag-selects the region first"},
@@ -892,6 +919,11 @@ class JarvisLive:
         self._is_speaking   = False
         self._speaking_lock = threading.Lock()
         self._resume_handle = None
+        # echo control: True when output is built-in speakers (his voice
+        # leaks into the mic). Refreshed when a speaking turn begins.
+        self._echo_risk        = True
+        self._echo_checked_at  = 0.0
+        self._speech_tail_until = 0.0
         self.ui.on_text_command = self._on_text_command
 
         # Wake-word standby: when enabled, mic audio is analysed on-device
@@ -986,11 +1018,25 @@ class JarvisLive:
 
     def set_speaking(self, value: bool):
         with self._speaking_lock:
+            was = self._is_speaking
             self._is_speaking = value
         if value:
+            # refresh echo-risk at the start of a turn (≤ every 2s) so
+            # plugging/unplugging headphones mid-session is picked up
+            if not was and time.monotonic() - self._echo_checked_at > 2.0:
+                try:
+                    from actions.audio_devices import output_is_speakers
+                    self._echo_risk = output_is_speakers()
+                except Exception:
+                    self._echo_risk = True
+                self._echo_checked_at = time.monotonic()
             self.ui.set_state("SPEAKING")
-        elif not self.ui.muted:
-            self.ui.set_state("LISTENING")
+        else:
+            if was:
+                # ignore the echo TAIL ringing right after he stops
+                self._speech_tail_until = time.monotonic() + 0.4
+            if not self.ui.muted:
+                self.ui.set_state("LISTENING")
 
     def speak(self, text: str):
         if not self._loop or not self.session:
@@ -1162,6 +1208,11 @@ class JarvisLive:
             elif name == "auto_screenshot":
                 from actions.auto_screenshot import auto_screenshot
                 r = await loop.run_in_executor(None, lambda: auto_screenshot(parameters=args, player=self.ui))
+                result = r or "Done."
+
+            elif name == "prayer_times":
+                from actions.prayer_times import prayer_times
+                r = await loop.run_in_executor(None, lambda: prayer_times(parameters=args, player=self.ui))
                 result = r or "Done."
 
             elif name == "air_control":
@@ -1448,14 +1499,17 @@ class JarvisLive:
         print("[JARVIS] 🎤 Mic started")
         loop = asyncio.get_event_loop()
 
-        # While JARVIS speaks, the mic is NOT fed to the model — otherwise
-        # his own voice (echo) or room noise reaches the model's voice
-        # detector, which interrupts his sentence and resumes it, making
-        # his speech stutter word-by-word. So his speech stays continuous,
-        # exactly like text mode. The ONLY thing that un-gates the mic is a
-        # DELIBERATE, sustained-loud interruption (talking over him / "shut
-        # up") — a brief echo spike is ignored; you must speak up and keep
-        # going for ~0.3 s. Tune with "barge_in_rms" in config/api_keys.json.
+        # While JARVIS speaks, his own voice (echo) must not reach the model —
+        # the model's voice detector would mistake it for the user and keep
+        # interrupting his sentence, making his speech stutter word-by-word.
+        #
+        # ON BUILT-IN SPEAKERS (echo risk): the mic is FULLY GATED during
+        #   playback — nothing is sent — so his speech stays smooth like text
+        #   mode. A short tail cooldown after he stops ignores the ringing
+        #   echo. (Voice barge-in is off here because echo can't be told
+        #   apart from your voice; use the Mute key or just wait for a pause.)
+        # ON HEADPHONES / AIRPODS (no echo): barge-in is allowed — a
+        #   deliberate, sustained-loud interruption ("shut up") opens the mic.
         try:
             BARGE_IN_RMS = int(json.loads(
                 (Path(__file__).resolve().parent / "config" / "api_keys.json")
@@ -1475,8 +1529,18 @@ class JarvisLive:
             with self._speaking_lock:
                 jarvis_speaking = self._is_speaking
 
-            if jarvis_speaking and not bargein["active"]:
-                # gated: only a sustained loud interruption gets through
+            if not jarvis_speaking:
+                # just-stopped echo tail → stay quiet a moment
+                if time.monotonic() < self._speech_tail_until:
+                    return
+                bargein["loud"] = 0
+                bargein["active"] = False
+                bargein["preroll"].clear()
+            elif self._echo_risk:
+                # built-in speakers: full gate, no echo reaches the model
+                return
+            elif not bargein["active"]:
+                # headphones: only a sustained loud interruption gets through
                 rms = float((indata.astype("float32") ** 2).mean()) ** 0.5
                 if rms >= BARGE_IN_RMS:
                     bargein["loud"] += 1
@@ -1492,16 +1556,32 @@ class JarvisLive:
                     bargein["loud"] = 0
                     bargein["preroll"].clear()
                 return
-            if not jarvis_speaking:
-                bargein["loud"] = 0
-                bargein["active"] = False
-                bargein["preroll"].clear()
 
             data = indata.tobytes()
             loop.call_soon_threadsafe(
                 self._enqueue_mic_audio,
                 {"data": data, "mime_type": "audio/pcm;rate=16000"}
             )
+
+        # Capture from the BUILT-IN mic, not the Bluetooth headset: opening
+        # the mic on a BT device forces it into HFP (call) mode and music
+        # turns muddy / unlistenable. Using the built-in mic keeps the BT
+        # device output-only, so it stays in hi-fi A2DP. Override with
+        # "mic_device" in config ("default" uses the system mic).
+        try:
+            from actions.audio_devices import resolve_input_device
+            mic_pref = json.loads(
+                (Path(__file__).resolve().parent / "config" / "api_keys.json")
+                .read_text()).get("mic_device", "builtin")
+            mic_dev = resolve_input_device(mic_pref)
+        except Exception:
+            mic_dev = None
+        if mic_dev is not None:
+            try:
+                print(f"[JARVIS] 🎤 Using input device [{mic_dev}] "
+                      f"{sd.query_devices(mic_dev)['name']} (hi-fi BT audio)")
+            except Exception:
+                pass
 
         # While muted the input device is fully RELEASED (not just ignored):
         # holding a mic open forces Bluetooth headphones into low-quality
@@ -1534,6 +1614,7 @@ class JarvisLive:
                                 channels=CHANNELS,
                                 dtype="int16",
                                 blocksize=CHUNK_SIZE,
+                                device=mic_dev,
                                 callback=callback,
                             )
                             stream.start()

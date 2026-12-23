@@ -52,6 +52,40 @@ def _active_region():
     except Exception:
         pass
     return ACTIVE_X, ACTIVE_Y
+
+
+def _open_camera(cv2):
+    """Open the webcam with a 1-frame buffer so we always read the FRESHEST
+    frame. Without this, OpenCV queues frames and we process stale ones —
+    the cursor lags further and further behind the hand (the 'unresponsive /
+    unstable' feel)."""
+    cap = cv2.VideoCapture(0)
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+    try:
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)      # latest frame only
+    except Exception:
+        pass
+    return cap
+
+
+def _move_cursor(x, y):
+    """Move the cursor via Quartz — works on EVERY display (pyautogui.moveTo
+    snaps the cursor back to the main screen on multi-monitor setups, a major
+    cause of 'mouse instability'). Falls back to pyautogui off macOS."""
+    try:
+        import Quartz
+        Quartz.CGWarpMouseCursorPosition((float(x), float(y)))
+        # re-associate so the next hardware move isn't offset
+        Quartz.CGAssociateMouseAndMouseCursorPosition(True)
+        return
+    except Exception:
+        pass
+    try:
+        import pyautogui
+        pyautogui.moveTo(x, y, _pause=False)
+    except Exception:
+        pass
 SCROLL_STEP   = 2       # scroll clicks per tick while ☝/👇 is held
 SCROLL_EVERY  = 0.06    # seconds between scroll ticks
 DIR_MARGIN    = 0.25    # how decisively the index must point up/down
@@ -141,9 +175,7 @@ def _loop(ui, stop_evt: threading.Event) -> None:
         print(f"[AirControl] ⚠️ unavailable: {e}")
         return
 
-    cap = cv2.VideoCapture(0)
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+    cap = _open_camera(cv2)
     if not cap.isOpened():
         print("[AirControl] ⚠️ camera busy/denied")
         if ui:
@@ -279,7 +311,7 @@ def _loop(ui, stop_evt: threading.Event) -> None:
                     cx += (tx - cx) * ALPHA
                     cy += (ty - cy) * ALPHA
                     try:
-                        pyautogui.moveTo(cx, cy, _pause=False)
+                        _move_cursor(cx, cy)
                     except Exception:
                         pass
 
@@ -366,9 +398,7 @@ def _loop_custom(ui, stop_evt: threading.Event, gestures: dict) -> None:
         print(f"[AirControl] ⚠️ unavailable: {e}")
         return
 
-    cap = cv2.VideoCapture(0)
-    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+    cap = _open_camera(cv2)
     if not cap.isOpened():
         print("[AirControl] ⚠️ camera busy/denied")
         if ui:
@@ -429,7 +459,7 @@ def _loop_custom(ui, stop_evt: threading.Event, gestures: dict) -> None:
                 cx += (tx - cx) * ALPHA
                 cy += (ty - cy) * ALPHA
                 try:
-                    pyautogui.moveTo(cx, cy, _pause=False)
+                    _move_cursor(cx, cy)
                 except Exception:
                     pass
 
