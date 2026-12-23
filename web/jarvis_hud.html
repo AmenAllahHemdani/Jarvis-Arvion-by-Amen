@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JARVIS OS — Stark Industries HUD</title>
+<style>
+  :root{
+    --cy:#1fd8ff;          /* primary cyan            */
+    --cy-bright:#8af1ff;   /* highlight               */
+    --cy-dim:#0a6b82;      /* dim lines               */
+    --cy-faint:#0a2b36;    /* faint grid              */
+    --glow:rgba(31,216,255,.55);
+    --warn:#ff9b3d;
+    --bg:#01060a;
+    --mono:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,"Courier New",monospace;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%;background:var(--bg);color:var(--cy);font-family:var(--mono);overflow:hidden}
+  body{
+    background:
+      radial-gradient(1200px 700px at 50% 46%, rgba(10,60,80,.35), transparent 60%),
+      radial-gradient(900px 900px at 50% 50%, rgba(4,20,28,.6), #01060a 70%);
+    letter-spacing:.04em;
+  }
+
+  /* ---- scanline / vignette overlays ---- */
+  .fx{position:fixed;inset:0;pointer-events:none;z-index:50}
+  .fx.scan{
+    background:repeating-linear-gradient(0deg,rgba(0,0,0,0) 0 2px,rgba(0,0,0,.18) 2px 3px);
+    mix-blend-mode:multiply;opacity:.5;animation:scan 8s linear infinite;
+  }
+  .fx.vig{box-shadow:inset 0 0 240px 60px rgba(0,0,0,.85)}
+  .fx.flick{background:rgba(31,216,255,.015);animation:flick 5s steps(2) infinite}
+  @keyframes scan{to{background-position:0 120px}}
+  @keyframes flick{0%,97%{opacity:0}98%{opacity:1}100%{opacity:0}}
+
+  /* ---- stage: 16:9, scales to viewport ---- */
+  .stage{
+    position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);
+    width:100vw;height:56.25vw;max-height:100vh;max-width:177.78vh;
+    display:grid;grid-template-columns:1fr 1.5fr 1fr;grid-template-rows:auto 1fr auto;
+    gap:.5vh .7vw;padding:1.1vh 1vw;
+    animation:bootin 1.4s ease-out both;
+  }
+  @keyframes bootin{from{opacity:0;filter:brightness(2) blur(6px)}to{opacity:1;filter:none}}
+
+  /* ---- generic panel ---- */
+  .panel{
+    position:relative;border:1px solid var(--cy-dim);
+    background:linear-gradient(180deg,rgba(10,40,52,.28),rgba(2,12,18,.22));
+    padding:.5vh .6vw;overflow:hidden;
+    box-shadow:inset 0 0 18px rgba(10,80,100,.12);
+  }
+  .panel::before{/* clipped corner accent */
+    content:"";position:absolute;top:-1px;left:-1px;width:14px;height:14px;
+    border-top:2px solid var(--cy);border-left:2px solid var(--cy);
+  }
+  .panel::after{
+    content:"";position:absolute;bottom:-1px;right:-1px;width:14px;height:14px;
+    border-bottom:2px solid var(--cy-dim);border-right:2px solid var(--cy-dim);
+  }
+  .ttl{font-size:.78vw;color:var(--cy-bright);text-transform:uppercase;letter-spacing:.14em;
+       opacity:.85;display:flex;justify-content:space-between;margin-bottom:.35vh}
+  .ttl b{color:var(--cy);font-weight:400}
+  .glow{text-shadow:0 0 6px var(--glow)}
+  canvas{display:block;width:100%}
+
+  /* ---- readout rows ---- */
+  .rows{font-size:.72vw;line-height:1.5}
+  .r{display:flex;justify-content:space-between;border-bottom:1px dotted rgba(31,216,255,.14)}
+  .r span:last-child{color:var(--cy-bright)}
+  .mini{font-size:.6vw;opacity:.6;letter-spacing:.1em}
+
+  /* ---- columns ---- */
+  .col{display:flex;flex-direction:column;gap:.6vh;min-height:0}
+  .col>.panel{flex:1 1 0;min-height:0}
+  .colL{grid-row:2}.colC{grid-row:2}.colR{grid-row:2}
+
+  /* ---- header ---- */
+  .hdr{grid-column:1/4;grid-row:1;display:flex;justify-content:space-between;align-items:center;
+       border-bottom:1px solid var(--cy-dim);padding-bottom:.4vh}
+  .hdr .seg{display:flex;gap:1.1vw;font-size:.66vw;letter-spacing:.12em;opacity:.8}
+  .hdr .seg div b{color:var(--cy-bright);display:block;font-size:.8vw}
+  .badge{display:flex;align-items:center;gap:.5vw;border:1px solid var(--cy);padding:.3vh .7vw;
+         background:rgba(10,50,65,.4);box-shadow:0 0 14px rgba(31,216,255,.25)}
+  .badge .av{width:1.7vw;height:1.7vw;border-radius:50%;
+       background:radial-gradient(circle at 40% 35%,#bfefff,#0a7fa0 60%,#021018);
+       box-shadow:0 0 12px var(--glow),inset 0 0 6px #001;animation:pulse 3s ease-in-out infinite}
+  .badge .tt{font-size:.7vw}.badge .tt b{color:var(--cy-bright);font-size:.9vw;letter-spacing:.2em}
+  .badge .tt span{opacity:.75}
+
+  /* ---- center reactor ---- */
+  .colC{grid-column:2;display:flex;align-items:center;justify-content:center;position:relative}
+  .reactor{position:relative;width:46vh;height:46vh;max-width:30vw;max-height:46vh;aspect-ratio:1}
+  .reactor svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+  .spin{transform-origin:50% 50%}
+  .s-slow{animation:spin 48s linear infinite}
+  .s-med{animation:spin 26s linear infinite}
+  .s-fast{animation:spin 14s linear infinite}
+  .s-rev{animation:spin 32s linear infinite reverse}
+  .s-rev2{animation:spin 19s linear infinite reverse}
+  @keyframes spin{to{transform:rotate(360deg)}}
+
+  .core{position:absolute;inset:27%;display:flex;align-items:center;justify-content:center}
+  .tri{width:100%;height:100%;
+    clip-path:polygon(50% 4%,96% 90%,4% 90%);
+    background:
+      radial-gradient(circle at 50% 62%,#eaffff,#4fe0ff 22%,#0f9fd6 42%,#064a74 70%,#01223a 100%);
+    box-shadow:0 0 50px 8px rgba(31,216,255,.7),0 0 120px 24px rgba(31,216,255,.35);
+    animation:pulse 2.4s ease-in-out infinite;position:relative}
+  .tri::after{content:"";position:absolute;inset:26%;
+    clip-path:polygon(50% 8%,92% 86%,8% 86%);
+    background:radial-gradient(circle at 50% 60%,#ffffff,#9af2ff 40%,transparent 72%);
+    animation:pulse 2.4s ease-in-out infinite .4s;filter:blur(1px)}
+  @keyframes pulse{0%,100%{filter:brightness(1);opacity:.92}50%{filter:brightness(1.35);opacity:1}}
+
+  .cap{position:absolute;left:50%;top:90%;transform:translate(-50%,-50%);
+       font-size:.56vw;letter-spacing:.34em;color:var(--cy-bright);z-index:3;
+       text-shadow:0 0 8px var(--glow);opacity:.75}
+
+  /* ---- weather / clock block ---- */
+  .wx{display:flex;gap:.6vw;align-items:flex-start}
+  .wx .temp{font-size:2.6vw;line-height:1;color:#fff;text-shadow:0 0 14px var(--glow)}
+  .wx .cond{font-size:.72vw;opacity:.8}
+  .clock{font-size:2.1vw;color:#fff;text-shadow:0 0 16px var(--glow);letter-spacing:.06em;text-align:right}
+  .clock small{font-size:.66vw;letter-spacing:.2em;opacity:.7}
+  .fc{display:flex;gap:.6vw;margin-top:.4vh;font-size:.64vw}
+  .fc .c{flex:1;border-top:1px solid rgba(31,216,255,.2);padding-top:.3vh}
+  .fc .c b{color:var(--cy-bright);display:block}
+
+  /* ---- bars ---- */
+  .bars{display:flex;align-items:flex-end;gap:2px;height:4.5vh}
+  .bars i{flex:1;background:linear-gradient(0deg,var(--cy-dim),var(--cy));
+    box-shadow:0 0 6px var(--glow);transition:height .3s ease;display:block}
+
+  /* ---- footer ---- */
+  .ftr{grid-column:1/4;grid-row:3;display:flex;justify-content:space-between;align-items:center;
+       border-top:1px solid var(--cy-dim);padding-top:.4vh;gap:.8vw}
+  .ftr .wm{font-size:1.5vw;letter-spacing:.42em;color:var(--cy-bright);text-shadow:0 0 18px var(--glow);
+           white-space:nowrap;animation:pulse 4s ease-in-out infinite}
+  .ftr .panel{flex:1}
+  .tag{position:absolute;right:.5vw;bottom:.4vh;font-size:.56vw;opacity:.45;letter-spacing:.14em}
+
+  @media (max-width:760px){.stage{letter-spacing:0}.hdr .seg{display:none}}
+</style>
+</head>
+<body>
+  <div class="stage">
+
+    <!-- ===================== HEADER ===================== -->
+    <header class="hdr">
+      <div class="seg">
+        <div>SAMPLE RATE<b id="sr">48.0 kHz</b></div>
+        <div>CH HZ<b id="chz">120</b></div>
+        <div>BITRATE<b id="br">320</b></div>
+        <div>CHANNELS<b>2 / STEREO</b></div>
+      </div>
+      <div class="badge">
+        <div class="av"></div>
+        <div class="tt"><b>JARVIS&nbsp;OS</b><span>Ver 1.2.5 &nbsp;·&nbsp; User: Alejandro Montoya</span></div>
+      </div>
+      <div class="seg" style="text-align:right">
+        <div>CPU 01<b id="h1">32°C</b></div>
+        <div>CPU 02<b id="h2">29°C</b></div>
+        <div>UP&nbsp;TIME<b id="up">00:00:00</b></div>
+      </div>
+    </header>
+
+    <!-- ===================== LEFT COLUMN ===================== -->
+    <div class="col colL" style="grid-column:1">
+      <div class="panel">
+        <div class="ttl">Central Processing <b id="cpuPct">—</b></div>
+        <canvas class="g" data-kind="line" data-hue="186"></canvas>
+      </div>
+      <div class="panel">
+        <div class="ttl">RAM Allocation <b id="ramPct">—</b></div>
+        <div class="bars" id="ramBars"></div>
+        <div class="rows" style="margin-top:.4vh">
+          <div class="r"><span>HEAP</span><span id="heap">—</span></div>
+          <div class="r"><span>CACHE L2</span><span id="l2">—</span></div>
+          <div class="r"><span>SWAP</span><span id="swap">—</span></div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="ttl">Signal Waveform</div>
+        <canvas class="g" data-kind="wave" data-hue="190"></canvas>
+        <div class="mini">FREQ ANALYSIS · 0—22kHz · WINDOW HANN</div>
+      </div>
+    </div>
+
+    <!-- ===================== CENTER REACTOR ===================== -->
+    <div class="col colC">
+      <div class="reactor">
+        <svg id="rings" viewBox="0 0 400 400"></svg>
+        <div class="cap">ARC&nbsp;REACTOR</div>
+        <div class="core"><div class="tri"></div></div>
+      </div>
+    </div>
+
+    <!-- ===================== RIGHT COLUMN ===================== -->
+    <div class="col colR" style="grid-column:3">
+      <div class="panel" style="flex:1.55">
+        <div class="ttl">Local Conditions <b>5/5/13</b></div>
+        <div class="wx">
+          <div>
+            <div class="temp" id="temp">30°</div>
+            <div class="cond">Fair · Feels&nbsp;like&nbsp;30°</div>
+          </div>
+          <div style="flex:1">
+            <div class="clock"><span id="clock">05:15:26</span> <small id="ampm">PM</small>
+              <div><small>ROUTINE STANDARD TIME · LOCAL</small></div>
+            </div>
+          </div>
+        </div>
+        <div class="rows" style="margin-top:.4vh">
+          <div class="r"><span>Humidity</span><span id="hum">14%</span></div>
+          <div class="r"><span>Precipitation</span><span>0%</span></div>
+          <div class="r"><span>Wind</span><span id="wind">8 km/h SE</span></div>
+          <div class="r"><span>Pressure</span><span>1015.2 mb</span></div>
+          <div class="r"><span>Sunrise / Sunset</span><span>7:00 · 8:19</span></div>
+          <div class="r"><span>Moon</span><span>Waning Crescent</span></div>
+        </div>
+        <div class="fc">
+          <div class="c">Tonight<b>15°</b>Mostly Clear</div>
+          <div class="c">Tomorrow<b>31° / 17°</b>Isolated Storms</div>
+          <div class="c">Tuesday<b>33° / 20°</b>Mostly Sunny</div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="ttl">Network Throughput <b id="netPct">—</b></div>
+        <canvas class="g" data-kind="line" data-hue="196"></canvas>
+      </div>
+      <div class="panel">
+        <div class="ttl">Diagnostics</div>
+        <div class="rows">
+          <div class="r"><span>CORE INTEGRITY</span><span id="integ">100.0%</span></div>
+          <div class="r"><span>POWER OUTPUT</span><span id="pwr">3.14 GW</span></div>
+          <div class="r"><span>FLUX DENSITY</span><span id="flux">—</span></div>
+          <div class="r"><span>SHIELD</span><span class="glow">ONLINE</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================== FOOTER ===================== -->
+    <footer class="ftr">
+      <div class="panel" style="max-width:26%">
+        <div class="ttl">Traffic ▲ UP</div>
+        <canvas class="g" data-kind="line" data-hue="184"></canvas>
+      </div>
+      <div class="wm">STARK&nbsp;INDUSTRIES</div>
+      <div class="panel" style="max-width:26%">
+        <div class="ttl">Traffic ▼ DOWN</div>
+        <canvas class="g" data-kind="wave" data-hue="200"></canvas>
+      </div>
+    </footer>
+
+    <div class="tag">SEC/13 · NODE 7 · ROUTINE STANDARD · ENCRYPTED</div>
+  </div>
+
+  <!-- overlays -->
+  <div class="fx vig"></div>
+  <div class="fx scan"></div>
+  <div class="fx flick"></div>
+
+<script>
+(function(){
+  "use strict";
+  var rnd=function(a,b){return a+ (Math.sin(Date.now()/900+ a*7.13)*0.5+0.5)*0 + Math.random()*(b-a);};
+
+  /* ---------- rotating tick rings (built in SVG) ---------- */
+  (function buildRings(){
+    var svg=document.getElementById("rings"); if(!svg) return;
+    var NS="http://www.w3.org/2000/svg", C=200;
+    function ring(r,count,cls,len,w,op){
+      var g=document.createElementNS(NS,"g"); g.setAttribute("class","spin "+cls);
+      var circ=document.createElementNS(NS,"circle");
+      circ.setAttribute("cx",C);circ.setAttribute("cy",C);circ.setAttribute("r",r);
+      circ.setAttribute("fill","none");circ.setAttribute("stroke","rgba(31,216,255,"+(op*0.5)+")");
+      circ.setAttribute("stroke-width",.6); g.appendChild(circ);
+      for(var i=0;i<count;i++){
+        var a=i/count*Math.PI*2, x1=C+Math.cos(a)*r, y1=C+Math.sin(a)*r,
+            x2=C+Math.cos(a)*(r-len), y2=C+Math.sin(a)*(r-len);
+        var ln=document.createElementNS(NS,"line");
+        ln.setAttribute("x1",x1);ln.setAttribute("y1",y1);
+        ln.setAttribute("x2",x2);ln.setAttribute("y2",y2);
+        var big=(i%5===0);
+        ln.setAttribute("stroke","rgba(31,216,255,"+(big?op:op*0.5)+")");
+        ln.setAttribute("stroke-width",big?w*1.6:w);
+        g.appendChild(ln);
+      }
+      return g;
+    }
+    function arc(r,a0,a1,cls,op,w){
+      var g=document.createElementNS(NS,"g"); g.setAttribute("class","spin "+cls);
+      var x0=C+Math.cos(a0)*r,y0=C+Math.sin(a0)*r,x1=C+Math.cos(a1)*r,y1=C+Math.sin(a1)*r,
+          large=(a1-a0)>Math.PI?1:0;
+      var p=document.createElementNS(NS,"path");
+      p.setAttribute("d","M"+x0+" "+y0+" A"+r+" "+r+" 0 "+large+" 1 "+x1+" "+y1);
+      p.setAttribute("fill","none");p.setAttribute("stroke","rgba(138,241,255,"+op+")");
+      p.setAttribute("stroke-width",w);p.setAttribute("stroke-linecap","round");
+      g.appendChild(p); return g;
+    }
+    svg.appendChild(ring(192,120,"s-slow",7,.8,.6));
+    svg.appendChild(ring(168,60,"s-rev",12,1.1,.8));
+    svg.appendChild(arc(168,-0.5,1.2,"s-rev",.9,2.4));
+    svg.appendChild(arc(168,2.4,3.4,"s-rev",.5,2.4));
+    svg.appendChild(ring(142,80,"s-med",6,.7,.5));
+    svg.appendChild(ring(120,40,"s-fast",10,1.3,.85));
+    svg.appendChild(arc(120,1.0,2.2,"s-fast",1,3));
+    svg.appendChild(ring(96,120,"s-rev2",4,.6,.5));
+    // digit labels around a ring
+    var lg=document.createElementNS(NS,"g"); lg.setAttribute("class","spin s-med");
+    for(var k=0;k<24;k++){
+      var a=k/24*Math.PI*2, r=152, t=document.createElementNS(NS,"text");
+      t.setAttribute("x",C+Math.cos(a)*r);t.setAttribute("y",C+Math.sin(a)*r);
+      t.setAttribute("fill","rgba(31,216,255,.55)");t.setAttribute("font-size","7");
+      t.setAttribute("text-anchor","middle");t.setAttribute("font-family","monospace");
+      t.textContent=((k*15)%360).toString().padStart(3,"0");
+      lg.appendChild(t);
+    }
+    svg.appendChild(lg);
+  })();
+
+  /* ---------- animated canvas graphs ---------- */
+  var graphs=[];
+  function setupCanvas(cv){
+    var kind=cv.dataset.kind, hue=+cv.dataset.hue||186;
+    function size(){
+      var r=cv.getBoundingClientRect(), dpr=Math.min(2,window.devicePixelRatio||1);
+      cv.width=Math.max(60,r.width*dpr); cv.height=Math.max(36,(r.height||48)*dpr);
+    }
+    // give line/wave canvases a sensible height via CSS-less attribute
+    cv.style.height=(kind==="wave"?"5.2vh":"6vh");
+    size(); window.addEventListener("resize",size);
+    var data=[], N=90;
+    for(var i=0;i<N;i++) data.push(0.5);
+    graphs.push({cv:cv,ctx:cv.getContext("2d"),kind:kind,hue:hue,data:data,N:N,size:size,ph:Math.random()*6});
+  }
+  document.querySelectorAll("canvas.g").forEach(setupCanvas);
+
+  function drawGraph(g,t){
+    var ctx=g.ctx,w=g.cv.width,h=g.cv.height,d=g.data,N=g.N,col="hsl("+g.hue+",100%,62%)";
+    ctx.clearRect(0,0,w,h);
+    // grid
+    ctx.strokeStyle="rgba(31,216,255,.08)";ctx.lineWidth=1;
+    for(var gx=0;gx<w;gx+=w/6){ctx.beginPath();ctx.moveTo(gx,0);ctx.lineTo(gx,h);ctx.stroke();}
+    for(var gy=0;gy<h;gy+=h/3){ctx.beginPath();ctx.moveTo(0,gy);ctx.lineTo(w,gy);ctx.stroke();}
+    // advance value
+    var last=d[d.length-1],target;
+    if(g.kind==="wave"){ target=0.5+0.42*Math.sin(t*4+g.ph)*Math.sin(t*1.7+g.ph*2); }
+    else { target=last+(Math.random()-0.5)*0.22; target=Math.max(0.08,Math.min(0.95,target)); }
+    d.push(target); if(d.length>N) d.shift();
+    // area + line
+    ctx.beginPath();
+    for(var i=0;i<d.length;i++){var x=i/(N-1)*w,y=h-d[i]*h*0.92-h*0.04; i?ctx.lineTo(x,y):ctx.moveTo(x,y);}
+    ctx.lineTo(w,h);ctx.lineTo(0,h);ctx.closePath();
+    var grad=ctx.createLinearGradient(0,0,0,h);
+    grad.addColorStop(0,"hsla("+g.hue+",100%,60%,.28)");grad.addColorStop(1,"hsla("+g.hue+",100%,60%,0)");
+    ctx.fillStyle=grad;ctx.fill();
+    ctx.beginPath();
+    for(var j=0;j<d.length;j++){var x2=j/(N-1)*w,y2=h-d[j]*h*0.92-h*0.04; j?ctx.lineTo(x2,y2):ctx.moveTo(x2,y2);}
+    ctx.strokeStyle=col;ctx.lineWidth=1.6;ctx.shadowColor=col;ctx.shadowBlur=8;ctx.stroke();ctx.shadowBlur=0;
+    // leading dot
+    var lx=w,ly=h-d[d.length-1]*h*0.92-h*0.04;
+    ctx.fillStyle="#eaffff";ctx.beginPath();ctx.arc(lx-1,ly,2,0,7);ctx.fill();
+  }
+
+  /* ---------- RAM bars ---------- */
+  var ramBars=document.getElementById("ramBars");
+  for(var b=0;b<28;b++){var i=document.createElement("i");i.style.height="30%";ramBars.appendChild(i);}
+  var barEls=ramBars?ramBars.querySelectorAll("i"):[];
+
+  /* ---------- live telemetry ---------- */
+  function pad(n){return (n<10?"0":"")+n;}
+  function fmtBytes(x){return (x).toFixed(1);}
+  var t0=Date.now();
+  function tick(){
+    // clock
+    var now=new Date();
+    var h=now.getHours(),ap=h>=12?"PM":"AM",hh=h%12||12;
+    var cl=document.getElementById("clock"); if(cl) cl.textContent=pad(hh)+":"+pad(now.getMinutes())+":"+pad(now.getSeconds());
+    var ampm=document.getElementById("ampm"); if(ampm) ampm.textContent=ap;
+    // uptime
+    var up=Math.floor((Date.now()-t0)/1000);
+    var ue=document.getElementById("up"); if(ue) ue.textContent=pad(Math.floor(up/3600))+":"+pad(Math.floor(up/60)%60)+":"+pad(up%60);
+    // fluctuating readouts
+    set("cpuPct",(28+Math.random()*48).toFixed(1)+"%");
+    set("ramPct",(52+Math.random()*22).toFixed(1)+"%");
+    set("netPct",(Math.random()*120).toFixed(0)+" Mb/s");
+    set("h1",(30+Math.round(Math.random()*9))+"°C");
+    set("h2",(27+Math.round(Math.random()*8))+"°C");
+    set("heap",fmtBytes(5+Math.random()*3)+" GB");
+    set("l2",(60+Math.round(Math.random()*40))+"%");
+    set("swap",fmtBytes(Math.random()*1.2)+" GB");
+    set("chz",(110+Math.round(Math.random()*30)));
+    set("br",(300+Math.round(Math.random()*48)));
+    set("hum",(10+Math.round(Math.random()*8))+"%");
+    set("wind",(5+Math.round(Math.random()*9))+" km/h SE");
+    set("integ",(99.4+Math.random()*0.59).toFixed(2)+"%");
+    set("flux",(2.9+Math.random()*0.5).toFixed(3)+" T");
+    set("pwr",(3.0+Math.random()*0.4).toFixed(2)+" GW");
+    // ram bars
+    for(var i=0;i<barEls.length;i++){
+      var v=35+Math.abs(Math.sin(i*0.6+up*0.9))*45+Math.random()*12;
+      barEls[i].style.height=Math.min(98,v)+"%";
+    }
+  }
+  function set(id,v){var e=document.getElementById(id); if(e) e.textContent=v;}
+  setInterval(tick,900); tick();
+  var cl2=setInterval(function(){ // smooth 1s clock between telemetry ticks
+    var now=new Date(),cl=document.getElementById("clock");
+    if(cl){var h=now.getHours()%12||12;cl.textContent=pad(h)+":"+pad(now.getMinutes())+":"+pad(now.getSeconds());}
+  },1000);
+
+  /* ---------- main animation loop ---------- */
+  function loop(ts){
+    var t=ts/1000;
+    for(var i=0;i<graphs.length;i++) drawGraph(graphs[i],t);
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
