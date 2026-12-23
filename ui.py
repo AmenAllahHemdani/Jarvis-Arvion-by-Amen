@@ -812,6 +812,67 @@ class MetricBar(QWidget):
         p.setPen(QPen(bar_col if self._text != "--" else qcol(C.TEXT_DIM), 1))
         p.drawText(QRectF(0, 4, W - 6, 16), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, self._text)
 
+
+class RingGauge(QWidget):
+    """Compact circular dial — arc fills clockwise from 12 o'clock with the
+    value, big value text in the middle, small label beneath. Drop-in for
+    MetricBar (same set_value(pct, text) interface)."""
+
+    def __init__(self, label: str, color: str = C.PRI, parent=None):
+        super().__init__(parent)
+        self._label = label
+        self._color = color
+        self._value = 0.0       # 0–100
+        self._text  = "--"
+        self.setFixedSize(62, 74)
+
+    def set_value(self, pct: float, text: str):
+        self._value = max(0.0, min(100.0, pct))
+        self._text  = text
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        W, H = self.width(), self.height()
+        na = (self._text == "N/A")
+
+        if self._value > 85:   col = qcol(C.RED)
+        elif self._value > 65: col = qcol(C.ACC)
+        else:                  col = qcol(self._color)
+
+        cx, cy = W / 2, (H - 12) / 2 + 2
+        d = min(W, H - 12) - 8
+        r = d / 2
+        rect = QRectF(cx - r, cy - r, d, d)
+
+        # faint outer hairline + dim track ring
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(qcol(C.BORDER, 160), 1))
+        p.drawEllipse(QRectF(cx - r - 3, cy - r - 3, d + 6, d + 6))
+        p.setPen(QPen(qcol(C.BAR_BG), 5))
+        p.drawEllipse(rect)
+
+        # value arc (glow pass + crisp pass), from 12 o'clock clockwise
+        if not na and self._value > 0:
+            span = -int(self._value / 100 * 360 * 16)
+            gc = QColor(col); gc.setAlpha(70)
+            gp = QPen(gc, 7); gp.setCapStyle(Qt.PenCapStyle.RoundCap)
+            p.setPen(gp); p.drawArc(rect, 90 * 16, span)
+            vp = QPen(col, 4); vp.setCapStyle(Qt.PenCapStyle.RoundCap)
+            p.setPen(vp); p.drawArc(rect, 90 * 16, span)
+
+        # centre value
+        p.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
+        p.setPen(QPen(col if not na else qcol(C.TEXT_DIM), 1))
+        p.drawText(QRectF(0, cy - 9, W, 18), Qt.AlignmentFlag.AlignCenter, self._text)
+
+        # label beneath
+        p.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
+        p.setPen(QPen(qcol(C.TEXT_DIM), 1))
+        p.drawText(QRectF(0, H - 12, W, 12), Qt.AlignmentFlag.AlignCenter, self._label)
+
+
 class LogWidget(QTextEdit):
     _sig = pyqtSignal(str)
 
@@ -1690,14 +1751,13 @@ class MainWindow(QMainWindow):
         mem = snap["mem"]
         self._bar_mem.set_value(mem, f"{mem:.0f}%")
 
-        # NET
+        # NET (rate readout, not a dial)
         net = snap["net"]
         if net < 1.0:
             net_str = f"{net*1024:.0f}KB/s"
         else:
             net_str = f"{net:.1f}MB/s"
-        net_pct = min(100, net * 10)  # 10 MB/s = %100
-        self._bar_net.set_value(net_pct, net_str)
+        self._net_lbl.setText(f"NET      {net_str:>8}")
 
         # GPU
         gpu = snap["gpu"]
@@ -1809,15 +1869,30 @@ class MainWindow(QMainWindow):
         lay.addWidget(hdr)
         lay.addSpacing(2)
 
-        self._bar_cpu = MetricBar("CPU", C.PRI)
-        self._bar_mem = MetricBar("MEM", C.ACC2)
-        self._bar_net = MetricBar("NET", C.GREEN)
-        self._bar_gpu = MetricBar("GPU", C.ACC)
-        self._bar_tmp = MetricBar("TMP", "#ff6688")
+        # metric dials — CPU / MEM / GPU / TMP as 2x2 ring gauges
+        self._bar_cpu = RingGauge("CPU", C.PRI)
+        self._bar_mem = RingGauge("MEM", C.ACC2)
+        self._bar_gpu = RingGauge("GPU", C.ACC)
+        self._bar_tmp = RingGauge("TMP", "#ff6688")
 
-        for bar in [self._bar_cpu, self._bar_mem, self._bar_net,
-                    self._bar_gpu, self._bar_tmp]:
-            lay.addWidget(bar)
+        gg = QGridLayout()
+        gg.setContentsMargins(0, 0, 0, 0)
+        gg.setSpacing(6)
+        gg.addWidget(self._bar_cpu, 0, 0, Qt.AlignmentFlag.AlignCenter)
+        gg.addWidget(self._bar_mem, 0, 1, Qt.AlignmentFlag.AlignCenter)
+        gg.addWidget(self._bar_gpu, 1, 0, Qt.AlignmentFlag.AlignCenter)
+        gg.addWidget(self._bar_tmp, 1, 1, Qt.AlignmentFlag.AlignCenter)
+        gw = QWidget(); gw.setStyleSheet("background: transparent;"); gw.setLayout(gg)
+        lay.addWidget(gw)
+
+        # NET as a compact readout row (it's a rate, not a 0–100 value)
+        self._net_lbl = QLabel("NET        --")
+        self._net_lbl.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        self._net_lbl.setStyleSheet(
+            f"color: {C.GREEN}; background: {C.PANEL2}; border: 1px solid {C.BORDER};"
+            f"border-radius: 3px; padding: 4px 6px;"
+        )
+        lay.addWidget(self._net_lbl)
 
         lay.addSpacing(4)
 
