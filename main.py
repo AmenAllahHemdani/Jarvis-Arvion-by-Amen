@@ -1850,13 +1850,13 @@ class JarvisLive:
 
             model = LIVE_MODELS[model_idx % len(LIVE_MODELS)]
             session_start = None
+            connected = False
+            resuming  = bool(self._resume_handle)
             try:
                 print(f"[JARVIS] 🔌 Connecting ({model.split('/')[-1]})...")
                 self.ui.set_state("THINKING")
                 self._badge("core", "AI CORE\nBOOTING", "#ffcc00")
                 config    = self._build_config()
-                resuming  = bool(self._resume_handle)
-                connected = False
 
                 async with (
                     client.aio.live.connect(model=model, config=config) as session,

@@ -328,10 +328,21 @@ def _screen_find(description: str) -> tuple[int, int] | None:
         )
         if "NOT_FOUND" in text.upper():
             return None
-        m = re.search(r"(\d+(?:\.\d+)?)\s*[,x]\s*(\d+(?:\.\d+)?)", text)
-        if not m:
-            return None
-        nx, ny = float(m.group(1)), float(m.group(2))
+        # Reasoning models leak chain-of-thought (see or_client's model notes)
+        # and emit stray numbers before the real answer, so DON'T take the
+        # first pair. Prefer a pair anchored at the very end of the reply
+        # (where the "x,y" answer almost always sits — this also disambiguates
+        # runs of adjacent numbers like "row 3, 512,288"); fall back to the
+        # last pair seen anywhere.
+        pair_re = r"(\d+(?:\.\d+)?)\s*[,x]\s*(\d+(?:\.\d+)?)"
+        m = re.search(pair_re + r"\s*$", text.strip())
+        if m:
+            nx, ny = float(m.group(1)), float(m.group(2))
+        else:
+            pairs = re.findall(pair_re, text)
+            if not pairs:
+                return None
+            nx, ny = float(pairs[-1][0]), float(pairs[-1][1])
         # if the model returned raw pixels instead of 0-1000, normalize
         if nx > 1000 or ny > 1000:
             pw, ph = (png and _png_size(png)) or (1000, 1000)

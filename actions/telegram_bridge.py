@@ -204,8 +204,16 @@ def _loop() -> None:
                     continue
                 chat_id = str(chat.get("id", ""))
                 if not owner:
-                    owner = chat_id
-                    _save_chat_id(owner)
+                    # SECURITY: never auto-claim ownership from an inbound
+                    # message — the first stranger to message the bot would
+                    # otherwise become "owner" and gain tool-enabled remote
+                    # control. Print the id to the LOCAL console (only the
+                    # person at the machine sees it) so the real owner can
+                    # set telegram_chat_id in config/api_keys.json.
+                    print(f"[Bridge] 🔒 No telegram_chat_id configured — "
+                          f"ignoring message from chat_id={chat_id}. Add it "
+                          f"to config/api_keys.json to enable the bridge.")
+                    continue
                 if chat_id != owner:
                     continue                      # ignore strangers
                 text = (m.get("text") or "").strip()

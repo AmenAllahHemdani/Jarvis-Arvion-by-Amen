@@ -288,20 +288,39 @@ def _call_local(messages: list[dict], max_tokens: int,
 class OpenRouterClient:
 
     def __init__(self) -> None:
-        self.api_key  = _load_api_key()
-        self._headers = {
+        self._api_key: Optional[str] = None
+
+    @property
+    def api_key(self) -> str:
+        # Loaded lazily, not at construction, so a missing/empty OpenRouter
+        # key never crashes `import or_client` — callers degrade to the
+        # OpenAI/local tiers instead. The result (including the empty-string
+        # failure case) is cached so we don't re-read/re-log every call.
+        if self._api_key is None:
+            try:
+                self._api_key = _load_api_key()
+            except Exception as e:
+                logger.warning(f"[OpenRouter] API key unavailable: {e}")
+                self._api_key = ""
+        return self._api_key
+
+    @property
+    def _headers(self) -> dict:
+        return {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type":  "application/json",
             "HTTP-Referer":  "https://github.com/AmenAllahHemdani/Jarvis-Arvion-by-Amen",
             "X-Title":       "Jarvis Arvion",
         }
 
-        
-
     def _text_pool(self) -> list[str]:
+        if not self.api_key:
+            return []
         return _get_pool("text", self.api_key)
 
     def _vision_pool(self) -> list[str]:
+        if not self.api_key:
+            return []
         return _get_pool("vision", self.api_key)
 
     def _is_rate_limited(self, model: str) -> bool:
