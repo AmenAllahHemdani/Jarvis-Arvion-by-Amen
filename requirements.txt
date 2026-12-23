@@ -1,5 +1,6 @@
 # Cross-platform requirements (Windows / macOS / Linux)
 PyQt6
+PyQt6-WebEngine                               # embedded HTML/WebGL reactor core (falls back to QPainter HudCanvas if absent)
 sounddevice
 google-genai
 google-generativeai

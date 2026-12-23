@@ -29,6 +29,13 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QWidget, QProgressBar,
 )
 
+# Optional: GPU-rendered HTML/WebGL reactor core (falls back to HudCanvas).
+try:
+    from PyQt6.QtWebEngineWidgets import QWebEngineView
+    _HAS_WEBENGINE = True
+except Exception:
+    _HAS_WEBENGINE = False
+
 def _base_dir() -> Path:
     if getattr(sys, "frozen", False):
         return Path(sys.executable).parent
@@ -1774,6 +1781,62 @@ class InterviewWindow(QWidget):
         sb.setValue(sb.maximum())
 
 
+class ReactorView(QWidget):
+    """Embeds the HTML/WebGL reactor core (web/reactor_core.html) in a
+    QWebEngineView. Exposes the same muted / state / speaking attributes as
+    HudCanvas and forwards them to the page (window.setMuted / setState /
+    setSpeaking). Used only when QtWebEngine is available; otherwise the app
+    falls back to HudCanvas."""
+
+    def __init__(self, face_path: str = "", parent=None):
+        super().__init__(parent)
+        self._muted = False
+        self._state = "INITIALISING"
+        self._speaking = False
+        self._ready = False
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self._view = QWebEngineView(self)
+        try:
+            self._view.page().setBackgroundColor(qcol(C.BG))
+        except Exception:
+            pass
+        self._view.loadFinished.connect(self._on_ready)
+        html = BASE_DIR / "web" / "reactor_core.html"
+        self._view.load(QUrl.fromLocalFile(str(html)))
+        lay.addWidget(self._view)
+
+    def _on_ready(self, _ok):
+        self._ready = True
+        self._push("setMuted", self._muted)
+        self._push("setSpeaking", self._speaking)
+        self._push("setState", self._state)
+
+    def _push(self, fn, val):
+        if not self._ready:
+            return
+        v = ("true" if val else "false") if isinstance(val, bool) else json.dumps(val)
+        try:
+            self._view.page().runJavaScript(f"window.{fn} && window.{fn}({v});")
+        except Exception:
+            pass
+
+    @property
+    def muted(self): return self._muted
+    @muted.setter
+    def muted(self, v): self._muted = bool(v); self._push("setMuted", self._muted)
+
+    @property
+    def state(self): return self._state
+    @state.setter
+    def state(self, v): self._state = str(v); self._push("setState", self._state)
+
+    @property
+    def speaking(self): return self._speaking
+    @speaking.setter
+    def speaking(self, v): self._speaking = bool(v); self._push("setSpeaking", self._speaking)
+
+
 class MainWindow(QMainWindow):
     _log_sig    = pyqtSignal(str)
     _state_sig  = pyqtSignal(str)
@@ -1818,7 +1881,8 @@ class MainWindow(QMainWindow):
         self._left_panel = self._build_left_panel()
         body.addWidget(self._left_panel, stretch=0)
 
-        self.hud = HudCanvas(face_path)
+        # GPU-rendered HTML reactor when available; else the QPainter HudCanvas.
+        self.hud = ReactorView(face_path) if _HAS_WEBENGINE else HudCanvas(face_path)
         self.hud.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         body.addWidget(self.hud, stretch=5)
 
@@ -2683,6 +2747,14 @@ class _RootShim:
 
 class JarvisUI:
     def __init__(self, face_path: str, size=None):
+        # Required for the embedded WebEngine reactor to share GL context —
+        # must be set before QApplication is constructed.
+        if _HAS_WEBENGINE and QApplication.instance() is None:
+            try:
+                QApplication.setAttribute(
+                    Qt.ApplicationAttribute.AA_ShareOpenGLContexts, True)
+            except Exception:
+                pass
         self._app = QApplication.instance() or QApplication(sys.argv)
         self._app.setStyle("Fusion")
         self._win = MainWindow(face_path)
