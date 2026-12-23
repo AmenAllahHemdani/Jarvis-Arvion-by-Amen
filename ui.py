@@ -19,9 +19,9 @@ from PyQt6.QtCore import (
     QTimer, QUrl, pyqtSignal,
 )
 from PyQt6.QtGui import (
-    QBrush, QColor, QDragEnterEvent, QDropEvent, QFont, QFontDatabase,
-    QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
-    QRadialGradient, QShortcut,
+    QBrush, QColor, QConicalGradient, QDragEnterEvent, QDropEvent, QFont,
+    QFontDatabase, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen,
+    QPixmap, QRadialGradient, QShortcut,
 )
 from PyQt6.QtWidgets import (
     QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
@@ -38,9 +38,9 @@ BASE_DIR   = _base_dir()
 CONFIG_DIR = BASE_DIR / "config"
 API_FILE   = CONFIG_DIR / "api_keys.json"
 
-_DEFAULT_W, _DEFAULT_H = 980, 700
-_MIN_W,     _MIN_H     = 820, 580
-_LEFT_W  = 148
+_DEFAULT_W, _DEFAULT_H = 1200, 760
+_MIN_W,     _MIN_H     = 1000, 620
+_LEFT_W  = 256
 _RIGHT_W = 340
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
@@ -814,17 +814,20 @@ class MetricBar(QWidget):
 
 
 class RingGauge(QWidget):
-    """Compact circular dial — arc fills clockwise from 12 o'clock with the
-    value, big value text in the middle, small label beneath. Drop-in for
-    MetricBar (same set_value(pct, text) interface)."""
+    """Framed dial card — thick gradient arc fills clockwise from 12 o'clock,
+    label on top, big value in the middle, sublabel beneath. Same
+    set_value(pct, text) interface as before."""
 
-    def __init__(self, label: str, color: str = C.PRI, parent=None):
+    def __init__(self, label: str, color: str = C.PRI, sub: str = "", parent=None):
         super().__init__(parent)
         self._label = label
         self._color = color
+        self._sub   = sub
         self._value = 0.0       # 0–100
         self._text  = "--"
-        self.setFixedSize(62, 74)
+        self.setMinimumWidth(96)
+        self.setFixedHeight(112)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def set_value(self, pct: float, text: str):
         self._value = max(0.0, min(100.0, pct))
@@ -836,41 +839,119 @@ class RingGauge(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         W, H = self.width(), self.height()
         na = (self._text == "N/A")
-
         if self._value > 85:   col = qcol(C.RED)
         elif self._value > 65: col = qcol(C.ACC)
         else:                  col = qcol(self._color)
 
-        cx, cy = W / 2, (H - 12) / 2 + 2
-        d = min(W, H - 12) - 8
+        # framed card + corner accents
+        p.setBrush(QBrush(qcol(C.PANEL2)))
+        p.setPen(QPen(qcol(C.BORDER_A, 210), 1))
+        p.drawRoundedRect(QRectF(1.5, 1.5, W - 3, H - 3), 9, 9)
+        p.setPen(QPen(qcol(C.PRI, 150), 1.4))
+        cl = 9
+        for xx, yy, dx, dy in [(6, 6, 1, 1), (W - 6, 6, -1, 1),
+                               (6, H - 6, 1, -1), (W - 6, H - 6, -1, -1)]:
+            p.drawLine(QPointF(xx, yy), QPointF(xx + dx * cl, yy))
+            p.drawLine(QPointF(xx, yy), QPointF(xx, yy + dy * cl))
+
+        # dial
+        cx, cy = W / 2, H / 2 + 1
+        d = min(W - 18, H - 24)
         r = d / 2
         rect = QRectF(cx - r, cy - r, d, d)
-
-        # faint outer hairline + dim track ring
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(qcol(C.BORDER, 160), 1))
-        p.drawEllipse(QRectF(cx - r - 3, cy - r - 3, d + 6, d + 6))
-        p.setPen(QPen(qcol(C.BORDER_A, 170), 5))
-        p.drawEllipse(rect)
+        p.setPen(QPen(qcol(C.BAR_BG), 8));        p.drawEllipse(rect)
+        p.setPen(QPen(qcol(C.BORDER_A, 130), 8)); p.drawEllipse(rect)
+        ir = r - 9
+        p.setPen(QPen(qcol(C.BORDER_B, 120), 1))
+        p.drawEllipse(QRectF(cx - ir, cy - ir, ir * 2, ir * 2))
 
-        # value arc (glow pass + crisp pass), from 12 o'clock clockwise
+        # value arc — glow pass + conical-gradient crisp pass
         if not na and self._value > 0:
             span = -int(self._value / 100 * 360 * 16)
             gc = QColor(col); gc.setAlpha(70)
-            gp = QPen(gc, 7); gp.setCapStyle(Qt.PenCapStyle.RoundCap)
+            gp = QPen(gc, 12); gp.setCapStyle(Qt.PenCapStyle.RoundCap)
             p.setPen(gp); p.drawArc(rect, 90 * 16, span)
-            vp = QPen(col, 4); vp.setCapStyle(Qt.PenCapStyle.RoundCap)
+            cone = QConicalGradient(cx, cy, 90)
+            c0 = QColor(col); c0.setAlpha(110)
+            c1 = QColor(col); c1.setAlpha(255)
+            cone.setColorAt(0.0, c1); cone.setColorAt(0.75, c0); cone.setColorAt(1.0, c1)
+            vp = QPen(QBrush(cone), 8); vp.setCapStyle(Qt.PenCapStyle.RoundCap)
             p.setPen(vp); p.drawArc(rect, 90 * 16, span)
 
-        # centre value
-        p.setFont(QFont("Courier New", 10, QFont.Weight.Bold))
+        # label / value / sublabel stacked inside the dial
+        p.setPen(QPen(qcol(C.TEXT_MED), 1))
+        p.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        p.drawText(QRectF(0, cy - r * 0.56, W, 14), Qt.AlignmentFlag.AlignCenter, self._label)
         p.setPen(QPen(col if not na else qcol(C.TEXT_DIM), 1))
-        p.drawText(QRectF(0, cy - 9, W, 18), Qt.AlignmentFlag.AlignCenter, self._text)
+        p.setFont(QFont("Courier New", 15, QFont.Weight.Bold))
+        p.drawText(QRectF(0, cy - 13, W, 26), Qt.AlignmentFlag.AlignCenter, self._text)
+        if self._sub:
+            p.setPen(QPen(qcol(C.TEXT_DIM), 1))
+            p.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
+            p.drawText(QRectF(0, cy + r * 0.40, W, 12),
+                       Qt.AlignmentFlag.AlignCenter, self._sub)
 
-        # label beneath
-        p.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
-        p.setPen(QPen(qcol(C.TEXT_DIM), 1))
-        p.drawText(QRectF(0, H - 12, W, 12), Qt.AlignmentFlag.AlignCenter, self._label)
+
+class NetMeter(QWidget):
+    """NET rate readout with an inline scrolling sparkline."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._text = "NET: --"
+        self._hist = [0.0] * 46
+        self.setFixedHeight(46)
+
+    def set_value(self, text: str, pct: float):
+        self._text = text
+        self._hist.append(max(0.0, min(100.0, pct)))
+        if len(self._hist) > 46:
+            self._hist.pop(0)
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        W, H = self.width(), self.height()
+        p.setBrush(QBrush(qcol(C.PANEL2)))
+        p.setPen(QPen(qcol(C.BORDER_A, 210), 1))
+        p.drawRoundedRect(QRectF(1.5, 1.5, W - 3, H - 3), 7, 7)
+        p.setPen(QPen(qcol(C.GREEN), 1))
+        p.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
+        p.drawText(QRectF(12, 0, W * 0.5, H),
+                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self._text)
+        gx0 = W * 0.48; gw = W - gx0 - 14; gy = H / 2; gh = H * 0.46
+        n = len(self._hist)
+        path = QPainterPath()
+        for i, v in enumerate(self._hist):
+            x = gx0 + gw * i / (n - 1)
+            y = gy + gh / 2 - (v / 100.0) * gh
+            path.moveTo(x, y) if i == 0 else path.lineTo(x, y)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(qcol(C.GREEN, 210), 1.5))
+        p.drawPath(path)
+
+
+class SeekBar(QWidget):
+    """Decorative media progress bar with a knob."""
+
+    def __init__(self, frac: float = 0.3, parent=None):
+        super().__init__(parent)
+        self._frac = frac
+        self.setFixedHeight(14)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        W, H = self.width(), self.height()
+        y = H / 2
+        p.setPen(QPen(qcol(C.BORDER_B), 2))
+        p.drawLine(QPointF(4, y), QPointF(W - 4, y))
+        fx = 4 + (W - 8) * self._frac
+        p.setPen(QPen(qcol(C.PRI), 2))
+        p.drawLine(QPointF(4, y), QPointF(fx, y))
+        p.setBrush(QBrush(qcol(C.WHITE))); p.setPen(QPen(qcol(C.PRI), 1))
+        p.drawEllipse(QPointF(fx, y), 4, 4)
 
 
 class MarqueeLabel(QWidget):
@@ -1797,13 +1878,13 @@ class MainWindow(QMainWindow):
         mem = snap["mem"]
         self._bar_mem.set_value(mem, f"{mem:.0f}%")
 
-        # NET (rate readout, not a dial)
+        # NET (sparkline meter)
         net = snap["net"]
         if net < 1.0:
-            net_str = f"{net*1024:.0f}KB/s"
+            net_str = f"NET: {net*1024:.0f} KB/s"
         else:
-            net_str = f"{net:.1f}MB/s"
-        self._net_lbl.setText(f"NET      {net_str:>8}")
+            net_str = f"NET: {net:.1f} MB/s"
+        self._net.set_value(net_str, min(100.0, net * 12))
 
         # GPU
         gpu = snap["gpu"]
@@ -1825,15 +1906,16 @@ class MainWindow(QMainWindow):
             elapsed = time.time() - boot_t
             h = int(elapsed // 3600)
             m = int((elapsed % 3600) // 60)
-            self._uptime_lbl.setText(f"UP  {h:02d}:{m:02d}")
+            s = int(elapsed % 60)
+            self._uptime_lbl.setText(f"UPTIME   {h:02d}:{m:02d}:{s:02d}")
         except Exception:
-            self._uptime_lbl.setText("UP  --:--")
+            self._uptime_lbl.setText("UPTIME   --:--:--")
 
         try:
             proc_count = len(psutil.pids())
-            self._proc_lbl.setText(f"PROC  {proc_count}")
+            self._proc_lbl.setText(f"PROCESSES   {proc_count}")
         except Exception:
-            self._proc_lbl.setText("PROC  --")
+            self._proc_lbl.setText("PROCESSES   --")
 
         # Now Playing card (Spotify / Music / YouTube tab)
         if _nowplaying.title:
@@ -1899,197 +1981,215 @@ class MainWindow(QMainWindow):
         self._date_lbl.setText(time.strftime("%a %d %b %Y"))
 
     def _build_left_panel(self) -> QWidget:
-        w = QWidget()
-        w.setFixedWidth(_LEFT_W)
-        w.setStyleSheet(f"background: {C.DARK}; border-right: 1px solid {C.BORDER};")
-        lay = QVBoxLayout(w)
-        lay.setContentsMargins(8, 10, 8, 10)
-        lay.setSpacing(6)
+        outer = QWidget()
+        outer.setFixedWidth(_LEFT_W)
+        outer.setStyleSheet(f"background: {C.DARK}; border-right: 1px solid {C.BORDER};")
+        outer_lay = QVBoxLayout(outer)
+        outer_lay.setContentsMargins(0, 0, 0, 0)
+        outer_lay.setSpacing(0)
 
-        hdr = QLabel("◈ SYS MONITOR")
-        hdr.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
-        hdr.setStyleSheet(f"color: {C.PRI}; background: transparent; "
-                          f"border-bottom: 1px solid {C.BORDER}; padding-bottom: 4px;")
-        lay.addWidget(hdr)
-        lay.addSpacing(2)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setStyleSheet(f"""
+            QScrollArea {{ background: {C.DARK}; border: none; }}
+            QScrollBar:vertical {{ background: {C.DARK}; width: 8px; margin: 0; }}
+            QScrollBar::handle:vertical {{ background: {C.BORDER_B};
+                border-radius: 4px; min-height: 30px; }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+        """)
 
-        # metric dials — CPU / MEM / GPU / TMP as 2x2 ring gauges
-        self._bar_cpu = RingGauge("CPU", C.PRI)
-        self._bar_mem = RingGauge("MEM", C.ACC2)
-        self._bar_gpu = RingGauge("GPU", C.ACC)
-        self._bar_tmp = RingGauge("TMP", "#ff6688")
+        content = QWidget()
+        content.setStyleSheet(f"background: {C.DARK};")
+        lay = QVBoxLayout(content)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(8)
 
+        # --- JARVIS OS // ARVION AI pill ---
+        pill = QLabel("⊚   JARVIS OS // ARVION AI")
+        pill.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        pill.setStyleSheet(
+            f"color: {C.PRI}; background: {C.PANEL2}; border: 1px solid {C.BORDER_B};"
+            f"border-radius: 12px; padding: 6px;")
+        lay.addWidget(pill)
+
+        # section header helper (title + dots + hairline rule)
+        def _sec(title):
+            row = QWidget(); row.setStyleSheet("background: transparent;")
+            rl = QHBoxLayout(row); rl.setContentsMargins(0, 4, 0, 2); rl.setSpacing(6)
+            t = QLabel("◆  " + title)
+            t.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
+            t.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+            rl.addWidget(t); rl.addStretch()
+            dots = QLabel("•  •  •")
+            dots.setFont(QFont("Courier New", 8))
+            dots.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent;")
+            rl.addWidget(dots)
+            lay.addWidget(row)
+            rule = QFrame(); rule.setFixedHeight(1)
+            rule.setStyleSheet(f"background: {C.BORDER}; border: none;")
+            lay.addWidget(rule)
+
+        _sec("SYS MONITOR")
+
+        # metric dials — framed cards, 2x2
+        self._bar_cpu = RingGauge("CPU", C.PRI,  "CPU LOAD")
+        self._bar_mem = RingGauge("MEM", C.ACC,  "MEMORY LOAD")
+        self._bar_gpu = RingGauge("GPU", C.PRI,  "GPU LOAD")
+        self._bar_tmp = RingGauge("TMP", C.ACC2, "SYS TEMP")
         gg = QGridLayout()
-        gg.setContentsMargins(0, 0, 0, 0)
-        gg.setSpacing(6)
-        gg.addWidget(self._bar_cpu, 0, 0, Qt.AlignmentFlag.AlignCenter)
-        gg.addWidget(self._bar_mem, 0, 1, Qt.AlignmentFlag.AlignCenter)
-        gg.addWidget(self._bar_gpu, 1, 0, Qt.AlignmentFlag.AlignCenter)
-        gg.addWidget(self._bar_tmp, 1, 1, Qt.AlignmentFlag.AlignCenter)
+        gg.setContentsMargins(0, 2, 0, 2)
+        gg.setHorizontalSpacing(8); gg.setVerticalSpacing(8)
+        gg.addWidget(self._bar_cpu, 0, 0); gg.addWidget(self._bar_mem, 0, 1)
+        gg.addWidget(self._bar_gpu, 1, 0); gg.addWidget(self._bar_tmp, 1, 1)
         gw = QWidget(); gw.setStyleSheet("background: transparent;"); gw.setLayout(gg)
         lay.addWidget(gw)
 
-        # NET as a compact readout row (it's a rate, not a 0–100 value)
-        self._net_lbl = QLabel("NET        --")
-        self._net_lbl.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
-        self._net_lbl.setStyleSheet(
-            f"color: {C.GREEN}; background: {C.PANEL2}; border: 1px solid {C.BORDER};"
-            f"border-radius: 3px; padding: 4px 6px;"
-        )
-        lay.addWidget(self._net_lbl)
+        # NET sparkline meter
+        self._net = NetMeter()
+        lay.addWidget(self._net)
 
-        lay.addSpacing(4)
-
-        info_panel = QWidget()
-        info_panel.setStyleSheet(
-            f"background: {C.PANEL2}; border: 1px solid {C.BORDER}; border-radius: 4px;"
-        )
-        ip_lay = QVBoxLayout(info_panel)
-        ip_lay.setContentsMargins(6, 5, 6, 5)
-        ip_lay.setSpacing(3)
-
-        self._uptime_lbl = QLabel("UP  --:--")
+        # info panel
+        info = QWidget()
+        info.setStyleSheet(
+            f"background: {C.PANEL2}; border: 1px solid {C.BORDER_A}; border-radius: 6px;")
+        il = QVBoxLayout(info); il.setContentsMargins(10, 8, 10, 8); il.setSpacing(5)
+        self._uptime_lbl = QLabel("UPTIME   --:--:--")
         self._uptime_lbl.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
         self._uptime_lbl.setStyleSheet(f"color: {C.GREEN}; background: transparent; border: none;")
-        ip_lay.addWidget(self._uptime_lbl)
-
-        self._proc_lbl = QLabel("PROC  --")
+        il.addWidget(self._uptime_lbl)
+        self._proc_lbl = QLabel("PROCESSES   --")
         self._proc_lbl.setFont(QFont("Courier New", 8))
         self._proc_lbl.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent; border: none;")
-        ip_lay.addWidget(self._proc_lbl)
+        il.addWidget(self._proc_lbl)
+        osn = {"Windows": "Windows", "Darwin": "macOS", "Linux": "Linux"}.get(_OS, _OS)
+        osl = QLabel(f"OS  {osn} // JARVIS v4.2")
+        osl.setFont(QFont("Courier New", 8))
+        osl.setStyleSheet(f"color: {C.ACC2}; background: transparent; border: none;")
+        il.addWidget(osl)
+        lay.addWidget(info)
 
-        os_name = {"Windows": "WIN", "Darwin": "macOS", "Linux": "LINUX"}.get(_OS, _OS.upper())
-        os_lbl = QLabel(f"OS  {os_name}")
-        os_lbl.setFont(QFont("Courier New", 8))
-        os_lbl.setStyleSheet(f"color: {C.ACC2}; background: transparent; border: none;")
-        ip_lay.addWidget(os_lbl)
+        _sec("CONTROL // SYSTEMS")
 
-        lay.addWidget(info_panel)
-
-        # Stark control toggles — mode selectors + subsystem switches
-        lay.addSpacing(2)
-        ctl_hdr = QLabel("◈ CONTROL")
-        ctl_hdr.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
-        ctl_hdr.setStyleSheet(f"color: {C.PRI}; background: transparent; "
-                              f"border-bottom: 1px solid {C.BORDER}; padding-bottom: 3px;")
-        lay.addWidget(ctl_hdr)
-
-        ctl_panel = QWidget()
-        ctl_panel.setStyleSheet("background: transparent;")
-        cg = QGridLayout(ctl_panel)
-        cg.setContentsMargins(0, 3, 0, 0)
-        cg.setSpacing(4)
+        # control toggles — beveled, bright when active
+        ctl = QWidget(); ctl.setStyleSheet("background: transparent;")
+        cg = QGridLayout(ctl); cg.setContentsMargins(0, 2, 0, 2); cg.setSpacing(6)
         self._toggles: dict[str, QPushButton] = {}
-        _tog_style = (
-            f"QPushButton {{ background: {C.PANEL2}; color: {C.TEXT_DIM};"
-            f" border: 1px solid {C.BORDER}; border-radius: 3px; padding: 3px; }}"
+        tog_style = (
+            f"QPushButton {{ background: {C.PANEL2}; color: {C.TEXT_MED};"
+            f" border: 1px solid {C.BORDER_A}; border-radius: 6px;"
+            f" font: bold 8pt 'Courier New'; }}"
             f"QPushButton:hover {{ border: 1px solid {C.BORDER_B}; color: {C.PRI}; }}"
-            f"QPushButton:checked {{ color: {C.WHITE}; border: 1px solid {C.PRI};"
-            f" background: {C.PRI_GHO}; }}"
+            f"QPushButton:checked {{ color: {C.BG}; border: 1px solid {C.PRI};"
+            f" background: {C.PRI}; }}"
         )
-        _tog_defs = [("GAME", True), ("DESH", False), ("FLIGHT", False), ("SENTRY", True),
+        _tog_defs = [("GAME", True), ("DASH", False), ("FLIGHT", False), ("SENTRY", True),
                      ("SHIELD", True), ("REPULSOR", True), ("STEALTH", False), ("UPLINK", True)]
         for i, (name, on) in enumerate(_tog_defs):
             b = QPushButton(name)
             b.setCheckable(True); b.setChecked(on)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
-            b.setFixedHeight(18)
-            b.setStyleSheet(_tog_style)
+            b.setFixedHeight(30)
+            b.setStyleSheet(tog_style)
             cg.addWidget(b, i // 2, i % 2)
             self._toggles[name] = b
-        lay.addWidget(ctl_panel)
+        lay.addWidget(ctl)
 
-        # Now Playing — styled like the macOS menu-bar media widget:
-        # artwork | title + artist, transport buttons underneath
+        # NOW PLAYING card — big artwork, scrolling title, seek bar, transport
+        _sec("NOW PLAYING")
         self._media_panel = QWidget()
         self._media_panel.setStyleSheet(
-            f"background: {C.PANEL2}; border: 1px solid {C.BORDER}; border-radius: 4px;"
-        )
-        mp_lay = QVBoxLayout(self._media_panel)
-        mp_lay.setContentsMargins(6, 6, 6, 5)
-        mp_lay.setSpacing(4)
+            f"background: {C.PANEL2}; border: 1px solid {C.BORDER_A}; border-radius: 6px;")
+        mpl = QVBoxLayout(self._media_panel)
+        mpl.setContentsMargins(8, 8, 8, 8); mpl.setSpacing(6)
 
-        top_row = QHBoxLayout()
-        top_row.setSpacing(8)
+        srcrow = QLabel("▶  YouTube")
+        srcrow.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        srcrow.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent; border: none;")
+        mpl.addWidget(srcrow)
 
         self._media_art = QLabel("♪")
-        self._media_art.setFixedSize(52, 52)
+        self._media_art.setFixedHeight(126)
         self._media_art.setScaledContents(True)
         self._media_art.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._media_art.setStyleSheet(
             f"background: {C.PRI_GHO}; color: {C.PRI}; border: 1px solid {C.BORDER_B};"
-            f"border-radius: 4px; font-size: 22px;"
-        )
-        top_row.addWidget(self._media_art)
+            f"border-radius: 5px; font-size: 30px;")
+        mpl.addWidget(self._media_art)
 
-        meta_col = QVBoxLayout()
-        meta_col.setSpacing(2)
-        src = QLabel("♪  NOW PLAYING")
-        src.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
-        src.setStyleSheet(f"color: {C.PRI}; background: transparent; border: none;")
-        meta_col.addWidget(src)
+        self._media_title = MarqueeLabel(color=C.WHITE, pt=9, bold=True)
+        mpl.addWidget(self._media_title)
         self._media_artist = QLabel("")
         self._media_artist.setFont(QFont("Courier New", 7))
-        self._media_artist.setStyleSheet(
-            f"color: {C.TEXT_MED}; background: transparent; border: none;")
-        meta_col.addWidget(self._media_artist)
-        meta_col.addStretch()
-        top_row.addLayout(meta_col, stretch=1)
-        mp_lay.addLayout(top_row)
+        self._media_artist.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; border: none;")
+        mpl.addWidget(self._media_artist)
 
-        # full-width scrolling title — long titles stay readable
-        self._media_title = MarqueeLabel(color=C.WHITE, pt=8, bold=True)
-        mp_lay.addWidget(self._media_title)
+        self._media_seek = SeekBar(0.3)
+        mpl.addWidget(self._media_seek)
 
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(4)
+        btn_row = QHBoxLayout(); btn_row.setSpacing(6)
 
-        def _media_btn(txt, slot):
+        def _media_btn(txt, slot, hi=False):
             b = QPushButton(txt)
-            b.setFixedHeight(28)
+            b.setFixedHeight(32)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setFont(QFont("Courier New", 12, QFont.Weight.Bold))
-            b.setStyleSheet(f"""
-                QPushButton {{
-                    background: {C.PANEL2}; color: {C.PRI};
-                    border: 1px solid {C.BORDER_B}; border-radius: 4px;
-                }}
-                QPushButton:hover {{
-                    color: {C.WHITE}; border: 1px solid {C.PRI};
-                    background: {C.PRI_GHO};
-                }}
-            """)
+            if hi:
+                b.setStyleSheet(
+                    f"QPushButton {{ background: {C.PRI_GHO}; color: {C.PRI};"
+                    f" border: 1px solid {C.PRI}; border-radius: 6px; }}"
+                    f"QPushButton:hover {{ background: {C.PRI}; color: {C.BG}; }}")
+            else:
+                b.setStyleSheet(
+                    f"QPushButton {{ background: {C.PANEL2}; color: {C.TEXT};"
+                    f" border: 1px solid {C.BORDER_B}; border-radius: 6px; }}"
+                    f"QPushButton:hover {{ color: {C.PRI}; border: 1px solid {C.PRI}; }}")
             b.clicked.connect(slot)
             btn_row.addWidget(b)
             return b
 
         _media_btn("◂◂", self._media_prev)
-        self._media_play_btn = _media_btn("▮▮", self._media_toggle)
+        self._media_play_btn = _media_btn("▮▮", self._media_toggle, hi=True)
         _media_btn("▸▸", self._media_next)
-        mp_lay.addLayout(btn_row)
+        mpl.addLayout(btn_row)
 
         self._media_panel.hide()
         lay.addWidget(self._media_panel)
+
         lay.addStretch()
 
-        # Live status badges (updated via set_badge from the JARVIS thread)
+        # live status badges (compact row) — updated via set_badge
         def _badge(txt, col):
             lbl = QLabel(txt)
-            lbl.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+            lbl.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
             lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lbl.setStyleSheet(
                 f"color: {col}; background: {C.PANEL2};"
-                f"border: 1px solid {C.BORDER_A}; border-radius: 3px; padding: 4px;"
-            )
-            lay.addWidget(lbl)
+                f"border: 1px solid {C.BORDER_A}; border-radius: 4px; padding: 4px 2px;")
             return lbl
 
-        self._badge_core   = _badge("AI CORE\nBOOTING",  C.ACC2)
-        self._badge_bridge = _badge("BRIDGE\n—",         C.TEXT_DIM)
-        self._badge_model  = _badge("MODEL\n—",          C.TEXT_DIM)
+        self._badge_core   = _badge("AI CORE\nBOOTING", C.ACC2)
+        self._badge_bridge = _badge("BRIDGE\n—",        C.TEXT_DIM)
+        self._badge_model  = _badge("MODEL\n—",         C.TEXT_DIM)
+        brow = QHBoxLayout(); brow.setSpacing(5)
+        for b in (self._badge_core, self._badge_bridge, self._badge_model):
+            brow.addWidget(b)
+        bw = QWidget(); bw.setStyleSheet("background: transparent;"); bw.setLayout(brow)
+        lay.addWidget(bw)
 
-        return w
+        # footer status line
+        foot = QLabel("JARVIS OS v4.2 // TELEMETRY LINK\nSECURE SHELL // ONLINE")
+        foot.setFont(QFont("Courier New", 6))
+        foot.setStyleSheet(
+            f"color: {C.TEXT_DIM}; background: transparent;"
+            f"border-top: 1px solid {C.BORDER}; padding-top: 6px;")
+        lay.addWidget(foot)
+
+        scroll.setWidget(content)
+        outer_lay.addWidget(scroll)
+        return outer
 
     def _apply_badge(self, which: str, text: str, color: str):
         lbl = {"core":   getattr(self, "_badge_core", None),
@@ -2099,7 +2199,7 @@ class MainWindow(QMainWindow):
             lbl.setText(text)
             lbl.setStyleSheet(
                 f"color: {color}; background: {C.PANEL2};"
-                f"border: 1px solid {C.BORDER_A}; border-radius: 3px; padding: 4px;"
+                f"border: 1px solid {C.BORDER_A}; border-radius: 4px; padding: 4px 2px;"
             )
     def _build_right_panel(self) -> QWidget:
         w = QWidget()
