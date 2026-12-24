@@ -2140,6 +2140,12 @@ class MainWindow(QMainWindow):
         sent to the live agent (same path as typing / speaking) so they execute
         J.A.R.V.I.S.'s real tools — air control, WhatsApp, screenshots, web
         search, email, reminders, and so on."""
+        if kind == "form":
+            if payload == "wa":
+                self._form_whatsapp()
+            elif payload == "email":
+                self._form_email()
+            return
         if kind == "local":
             self._run_macro(payload)
             return
@@ -2148,6 +2154,103 @@ class MainWindow(QMainWindow):
             threading.Thread(target=self.on_text_command, args=(payload,), daemon=True).start()
         else:
             self._on_log("SYS: Agent offline — launch J.A.R.V.I.S. to run this command.")
+
+    # ---- tiny parameter forms (so param tools collect details up-front) ----
+    def _param_form(self, title: str, fields: list) -> dict | None:
+        """Pop a small modal form and return {key: value} on Send, else None.
+
+        ``fields`` is a list of ``(label, key, placeholder, multiline)`` tuples.
+        Lets SEND MESSAGE / SEND EMAIL gather their args here instead of making
+        the agent stop and ask follow-up questions."""
+        from PyQt6.QtWidgets import QDialog, QLineEdit, QTextEdit
+
+        dlg = QDialog(self)
+        dlg.setWindowTitle(title)
+        dlg.setMinimumWidth(380)
+        dlg.setStyleSheet(f"""
+            QDialog {{ background: {C.PANEL}; }}
+            QLabel  {{ color: {C.TEXT_MED}; font-family: 'Courier New'; font-size: 11px; }}
+            QLineEdit, QTextEdit {{
+                background: {C.BG}; color: {C.TEXT}; border: 1px solid {C.BORDER};
+                border-radius: 3px; padding: 5px 7px; font-family: 'Courier New'; font-size: 12px;
+            }}
+            QLineEdit:focus, QTextEdit:focus {{ border: 1px solid {C.PRI}; }}
+        """)
+        v = QVBoxLayout(dlg)
+        v.setContentsMargins(16, 16, 16, 14)
+        v.setSpacing(6)
+
+        hdr = QLabel(f"◈  {title.upper()}")
+        hdr.setStyleSheet(f"color: {C.PRI}; font-family: 'Courier New'; font-size: 12px; font-weight: bold;")
+        v.addWidget(hdr)
+        v.addSpacing(4)
+
+        inputs: dict = {}
+        for label, key, placeholder, multiline in fields:
+            lab = QLabel(label)
+            v.addWidget(lab)
+            if multiline:
+                e = QTextEdit()
+                e.setFixedHeight(72)
+                e.setPlaceholderText(placeholder)
+            else:
+                e = QLineEdit()
+                e.setPlaceholderText(placeholder)
+            v.addWidget(e)
+            inputs[key] = e
+            v.addSpacing(2)
+
+        v.addSpacing(6)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        cancel = QPushButton("CANCEL")
+        send = QPushButton("SEND  ▸")
+        for b in (cancel, send):
+            b.setFixedHeight(28)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFont(QFont("Courier New", 8))
+        cancel.setStyleSheet(f"QPushButton {{ background: transparent; color: {C.TEXT_DIM}; border: 1px solid {C.BORDER}; border-radius: 3px; padding: 0 14px; }} QPushButton:hover {{ color: {C.TEXT}; }}")
+        send.setStyleSheet(f"QPushButton {{ background: {C.PRI_DIM}; color: {C.WHITE}; border: 1px solid {C.PRI}; border-radius: 3px; padding: 0 16px; font-weight: bold; }} QPushButton:hover {{ background: {C.PRI}; }}")
+        cancel.clicked.connect(dlg.reject)
+        send.clicked.connect(dlg.accept)
+        row.addWidget(cancel)
+        row.addWidget(send)
+        v.addLayout(row)
+
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return None
+        out = {}
+        for key, w in inputs.items():
+            out[key] = (w.toPlainText() if isinstance(w, QTextEdit) else w.text()).strip()
+        return out
+
+    def _form_whatsapp(self):
+        vals = self._param_form("Send WhatsApp message", [
+            ("To  (contact name or number)", "to", "e.g. Mom", False),
+            ("Message", "msg", "What do you want to say?", True),
+        ])
+        if not vals or not vals.get("msg"):
+            return
+        to = vals.get("to", "")
+        cmd = (f"send a whatsapp message to {to} saying: {vals['msg']}"
+               if to else f"send a whatsapp message saying: {vals['msg']}")
+        self._run_command("cmd", cmd)
+
+    def _form_email(self):
+        vals = self._param_form("Send email", [
+            ("To  (leave blank to email yourself)", "to", "name@example.com", False),
+            ("Subject", "subject", "", False),
+            ("Message", "body", "Write your email…", True),
+        ])
+        if not vals or not vals.get("body"):
+            return
+        parts = ["send an email"]
+        if vals.get("to"):
+            parts.append(f"to {vals['to']}")
+        if vals.get("subject"):
+            parts.append(f"with subject '{vals['subject']}'")
+        parts.append(f"saying: {vals['body']}")
+        self._run_command("cmd", " ".join(parts))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -2376,8 +2479,8 @@ class MainWindow(QMainWindow):
         COMMANDS = [
             ("AIR CONTROL",  "cmd",   "start air control"),
             ("WHATSAPP",     "cmd",   "show my whatsapp chats"),
-            ("SEND MESSAGE", "cmd",   "send a whatsapp message"),
-            ("SEND EMAIL",   "cmd",   "send an email"),
+            ("SEND MESSAGE", "form",  "wa"),
+            ("SEND EMAIL",   "form",  "email"),
             ("SCREENSHOT",   "cmd",   "take a screenshot"),
             ("READ SCREEN",  "cmd",   "what is on my screen right now"),
             ("WEB SEARCH",   "cmd",   "search the web"),
