@@ -1060,7 +1060,7 @@ class LogWidget(QTextEdit):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setReadOnly(True)
-        self.setFont(QFont("Courier New", 9))
+        self.setFont(QFont("Courier New", 10))
         self.setStyleSheet(f"""
             QTextEdit {{
                 background: {C.PANEL};
@@ -1904,7 +1904,7 @@ class MainWindow(QMainWindow):
         self._metric_tmr.start(2000)
         self._update_metrics()
 
-        self._log_sig.connect(self._log.append_log)
+        self._log_sig.connect(self._on_log)
         self._state_sig.connect(self._apply_state)
         self._badge_sig.connect(self._apply_badge)
         self._offer_sig.connect(self._show_offer)
@@ -2030,21 +2030,21 @@ class MainWindow(QMainWindow):
         row = QWidget(); row.setStyleSheet("background: transparent;")
         hl = QHBoxLayout(row); hl.setContentsMargins(0, 0, 0, 0); hl.setSpacing(5)
         bub = QLabel(text); bub.setWordWrap(True)
-        bub.setFont(QFont("Courier New", 8))
+        bub.setFont(QFont("Courier New", 10))
         bub.setMaximumWidth(_RIGHT_W - 74)
         if role == "user":
             bub.setStyleSheet(
-                f"color: {C.WHITE}; background: {C.PRI_GHO};"
-                f" border: 1px solid {C.BORDER_B}; border-radius: 9px; padding: 6px 9px;")
+                f"color: {C.WHITE}; background: #123445;"
+                f" border: 1px solid {C.BORDER_B}; border-radius: 9px; padding: 7px 10px;")
             hl.addStretch(); hl.addWidget(bub)
         else:
             av = QLabel("◉"); av.setFixedWidth(16)
-            av.setFont(QFont("Courier New", 11, QFont.Weight.Bold))
+            av.setFont(QFont("Courier New", 12, QFont.Weight.Bold))
             av.setAlignment(Qt.AlignmentFlag.AlignTop)
             av.setStyleSheet(f"color: {C.PRI}; background: transparent;")
             bub.setStyleSheet(
-                f"color: {C.TEXT}; background: {C.PANEL2};"
-                f" border: 1px solid {C.BORDER_A}; border-radius: 9px; padding: 6px 9px;")
+                f"color: {C.WHITE}; background: {C.PANEL2};"
+                f" border: 1px solid {C.BORDER}; border-radius: 9px; padding: 7px 10px;")
             hl.addWidget(av); hl.addWidget(bub); hl.addStretch()
         return row
 
@@ -2055,6 +2055,17 @@ class MainWindow(QMainWindow):
                                     self._chat_bubble(role, text))
         QTimer.singleShot(0, lambda: self._chat_scroll.verticalScrollBar().setValue(
             self._chat_scroll.verticalScrollBar().maximum()))
+
+    def _on_log(self, text: str):
+        """Append to the activity log, and mirror conversation lines
+        (``You:`` / ``Jarvis:``) into the CONVERSATION / CHAT panel so the
+        chat shows the real exchange, not just the raw log."""
+        self._log.append_log(text)
+        low = text.lstrip().lower()
+        if low.startswith("you:"):
+            self._add_chat("user", text.split(":", 1)[1].strip())
+        elif low.startswith("jarvis:"):
+            self._add_chat("ai", text.split(":", 1)[1].strip())
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -2451,9 +2462,7 @@ class MainWindow(QMainWindow):
         chat_scroll.setWidget(chat_body)
         self._chat_scroll = chat_scroll
         lay.addWidget(chat_scroll, stretch=1)
-        self._add_chat("user", "ARVION, run system diagnostic and prepare flight dashboard.")
-        self._add_chat("ai", "Diagnostics complete, sir. CPU at 28%, systems stable. "
-                             "Flight dashboard initialized on secondary display.")
+        self._add_chat("ai", "J.A.R.V.I.S. online. How may I help you, sir?")
 
         # ── suggestion / offer card (hidden until Jarvis offers something) ──
         self._offer_card = QFrame()
@@ -2642,7 +2651,7 @@ class MainWindow(QMainWindow):
         txt = self._input.text().strip()
         if not txt: return
         self._input.clear()
-        self._log.append_log(f"You: {txt}")
+        self._on_log(f"You: {txt}")
         if self.on_text_command:
             threading.Thread(target=self.on_text_command, args=(txt,), daemon=True).start()
 
@@ -2660,7 +2669,7 @@ class MainWindow(QMainWindow):
 
     def _answer_offer(self, answer: str):
         self._hide_offer()
-        self._log.append_log(f"You: {answer}")
+        self._on_log(f"You: {answer}")
         if self.on_text_command:
             threading.Thread(target=self.on_text_command, args=(answer,),
                              daemon=True).start()
