@@ -1505,8 +1505,15 @@ class RadialPicker(QWidget):
 class SetupOverlay(QWidget):
     done = pyqtSignal(str, str, str)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, editing=False):
         super().__init__(parent)
+        self._editing = editing
+        _cur = {}
+        try:
+            if API_FILE.exists():
+                _cur = json.loads(API_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            _cur = {}
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(f"""
             SetupOverlay {{
@@ -1534,8 +1541,9 @@ class SetupOverlay(QWidget):
             w.setStyleSheet(f"color: {color}; background: transparent;")
             return w
 
-        layout.addWidget(_lbl("◈  INITIALISATION REQUIRED", 13, True))
-        layout.addWidget(_lbl("Configure J.A.R.V.I.S. before first boot.", 9, color=C.PRI_DIM))
+        layout.addWidget(_lbl("◈  SETTINGS" if editing else "◈  INITIALISATION REQUIRED", 13, True))
+        layout.addWidget(_lbl("Update your keys and configuration." if editing
+                              else "Configure J.A.R.V.I.S. before first boot.", 9, color=C.PRI_DIM))
         layout.addSpacing(6)
 
         sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
@@ -1574,6 +1582,8 @@ class SetupOverlay(QWidget):
             QLineEdit:focus {{ border: 1px solid {C.ACC2}; }}
         """)
         layout.addWidget(self._or_input)
+        self._key_input.setText(_cur.get("gemini_api_key", ""))
+        self._or_input.setText(_cur.get("openrouter_api_key", ""))
 
         layout.addSpacing(12)
 
@@ -2629,6 +2639,20 @@ class MainWindow(QMainWindow):
         fs_btn.clicked.connect(self._toggle_fullscreen)
         lay.addWidget(fs_btn)
 
+        set_btn = QPushButton("⚙  SETTINGS  ·  API KEYS")
+        set_btn.setFixedHeight(26)
+        set_btn.setFont(QFont("Courier New", 7))
+        set_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_btn.setStyleSheet(f"""
+            QPushButton {{
+                background: transparent; color: {C.TEXT_MED};
+                border: 1px solid {C.BORDER}; border-radius: 3px;
+            }}
+            QPushButton:hover {{ color: {C.PRI}; border: 1px solid {C.BORDER_B}; }}
+        """)
+        set_btn.clicked.connect(lambda: self._show_setup(editing=True))
+        lay.addWidget(set_btn)
+
         return w
 
     def _build_input_row(self) -> QHBoxLayout:
@@ -2791,8 +2815,8 @@ class MainWindow(QMainWindow):
         except Exception:
             return False
 
-    def _show_setup(self):
-        ov = SetupOverlay(self.centralWidget())
+    def _show_setup(self, editing: bool = False):
+        ov = SetupOverlay(self.centralWidget(), editing=editing)
         cw = self.centralWidget()
         ow, oh = 460, 430
         ov.setGeometry(
@@ -2813,11 +2837,11 @@ class MainWindow(QMainWindow):
                 data = json.loads(API_FILE.read_text(encoding="utf-8"))
             except Exception:
                 data = {}
-        data.update({
-            "gemini_api_key":    key,
-            "openrouter_api_key": or_key,
-            "os_system":         os_name,
-        })
+        if key:
+            data["gemini_api_key"] = key          # keep existing if field left blank
+        if or_key:
+            data["openrouter_api_key"] = or_key
+        data["os_system"] = os_name
         API_FILE.write_text(json.dumps(data, indent=4), encoding="utf-8")
         self._ready = True
         if self._overlay:
