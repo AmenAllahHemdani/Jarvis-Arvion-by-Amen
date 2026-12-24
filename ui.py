@@ -2067,6 +2067,20 @@ class MainWindow(QMainWindow):
         elif low.startswith("jarvis:"):
             self._add_chat("ai", text.split(":", 1)[1].strip())
 
+    def _run_command(self, kind: str, payload: str):
+        """Run a built-in command. ``local`` commands act instantly; the rest are
+        sent to the live agent (same path as typing / speaking) so they execute
+        J.A.R.V.I.S.'s real tools — air control, WhatsApp, screenshots, web
+        search, email, reminders, and so on."""
+        if kind == "local":
+            self._run_macro(payload)
+            return
+        self._on_log(f"You: {payload}")
+        if self.on_text_command:
+            threading.Thread(target=self.on_text_command, args=(payload,), daemon=True).start()
+        else:
+            self._on_log("SYS: Agent offline — launch J.A.R.V.I.S. to run this command.")
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         picker = getattr(self, "_picker", None)
@@ -2284,42 +2298,50 @@ class MainWindow(QMainWindow):
         lay.addWidget(info)
 
         _sec("BUILT-IN COMMANDS")
-        sub = QLabel("DIRECT EXECUTABLE MACROS // AUTOMATION")
-        sub.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
-        sub.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        sub = QLabel("EXECUTABLE TOOLS — CLICK TO RUN")
+        sub.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        sub.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
         lay.addWidget(sub)
 
-        # 8 executable macros — each wired to _run_macro (logs + real action)
-        cmds = QWidget(); cmds.setStyleSheet("background: transparent;")
-        cgl = QGridLayout(cmds); cgl.setContentsMargins(0, 2, 0, 2); cgl.setSpacing(6)
+        # Real J.A.R.V.I.S. tools. 'cmd' entries are sent to the live agent via
+        # on_text_command (its real tool-calling); 'local' act instantly.
+        COMMANDS = [
+            ("AIR CONTROL",  "cmd",   "start air control"),
+            ("WHATSAPP",     "cmd",   "show my whatsapp chats"),
+            ("SEND MESSAGE", "cmd",   "send a whatsapp message"),
+            ("SEND EMAIL",   "cmd",   "send an email"),
+            ("SCREENSHOT",   "cmd",   "take a screenshot"),
+            ("READ SCREEN",  "cmd",   "what is on my screen right now"),
+            ("WEB SEARCH",   "cmd",   "search the web"),
+            ("WEATHER",      "cmd",   "what's the weather today"),
+            ("PRAYER TIMES", "cmd",   "what are today's prayer times"),
+            ("OPEN APP",     "cmd",   "open an app"),
+            ("YOUTUBE",      "cmd",   "play a song on youtube"),
+            ("BROWSER",      "cmd",   "open the browser"),
+            ("REMINDER",     "cmd",   "set a reminder"),
+            ("CALL ME",      "cmd",   "call me on the phone"),
+            ("DIAGNOSTICS",  "local", "diag"),
+            ("SILENT MODE",  "local", "silent"),
+        ]
         cmd_style = (
-            f"QPushButton {{ text-align: left; padding: 2px 6px; color: {C.TEXT};"
-            f" border: 1px solid {C.BORDER_A}; border-left: 3px solid {C.GREEN_D};"
-            f" border-radius: 6px; font: bold 6pt 'Courier New';"
-            f" background: qlineargradient(x1:0, y1:0, x2:0, y2:1,"
-            f" stop:0 {C.PANEL2}, stop:1 {C.DARK}); }}"
+            f"QPushButton {{ text-align: left; padding: 3px 7px; color: {C.TEXT};"
+            f" border: 1px solid {C.BORDER}; border-left: 3px solid {C.GREEN_D};"
+            f" border-radius: 5px; font: bold 8pt 'Courier New'; background: {C.PANEL2}; }}"
             f"QPushButton:hover {{ border: 1px solid {C.PRI}; border-left: 3px solid {C.PRI};"
             f" color: {C.WHITE}; background: {C.PRI_GHO}; }}"
             f"QPushButton:pressed {{ background: {C.PRI}; color: {C.BG}; }}"
         )
-        macros = [
-            ("diag",     "▶ SYSTEM\nDIAGNOSTICS"),
-            ("security", "▶ SECURITY\nSCAN"),
-            ("home",     "▶ PROTOCOL:\nHOME"),
-            ("perf",     "▶ PERFORMANCE\nBOOST"),
-            ("flight",   "▶ FLIGHT\nREADINESS"),
-            ("backup",   "▶ BACKUP &\nSYNC"),
-            ("silent",   "▶ SILENT MODE"),
-            ("reboot",   "▶ REBOOT CORE"),
-        ]
-        for i, (key, label) in enumerate(macros):
-            b = QPushButton(label)
+        cmds = QWidget(); cmds.setStyleSheet("background: transparent;")
+        cgl = QGridLayout(cmds); cgl.setContentsMargins(0, 2, 6, 2)
+        cgl.setHorizontalSpacing(6); cgl.setVerticalSpacing(5)
+        for i, (label, kind, payload) in enumerate(COMMANDS):
+            b = QPushButton("▶ " + label)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setFixedHeight(32)
+            b.setFixedHeight(26)
             b.setStyleSheet(cmd_style)
-            b.clicked.connect(lambda checked=False, k=key: self._run_macro(k))
+            b.clicked.connect(lambda _=False, k=kind, pl=payload: self._run_command(k, pl))
             cgl.addWidget(b, i // 2, i % 2)
-        lay.addWidget(cmds)
+        lay.addWidget(cmds)   # all commands visible at once (no scroll)
 
         # NOW PLAYING card — big artwork, scrolling title, seek bar, transport
         _sec("NOW PLAYING")
