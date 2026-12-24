@@ -26,7 +26,20 @@ def _get_api_key() -> str:
     with open(API_CONFIG_PATH, "r", encoding="utf-8") as f:
         return json.load(f)["gemini_api_key"]
 
+def _code_exec_allowed() -> bool:
+    """Autonomous execution of LLM-generated code is OFF by default — it is a
+    remote-code-execution risk (e.g. a command relayed through the Telegram
+    bridge). Opt in explicitly with env JARVIS_ALLOW_CODE_EXEC=1."""
+    return os.environ.get("JARVIS_ALLOW_CODE_EXEC", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _run_generated_code(description: str, speak: Callable | None = None) -> str:
+    if not _code_exec_allowed():
+        if speak:
+            speak("I can't run generated code, sir — that's disabled for safety.")
+        return ("Refused: autonomous code execution is disabled for safety. "
+                "Set JARVIS_ALLOW_CODE_EXEC=1 to enable it.")
+
     import google.generativeai as genai
 
     if speak:
@@ -247,8 +260,11 @@ def _call_tool(tool: str, parameters: dict, speak: Callable | None) -> str:
         return flight_finder(parameters=parameters, player=None, speak=speak) or "Done."
 
     else:
-        print(f"[Executor] ⚠️ Unknown tool '{tool}' — falling back to generated_code")
-        return _run_generated_code(f"Accomplish this task: {parameters}", speak=speak)
+        # Fail closed — never silently run arbitrary generated code just because a
+        # tool name wasn't recognised (previously this fell back to generated_code).
+        msg = f"Unknown tool '{tool}' — no action taken (refusing to run arbitrary code)."
+        print(f"[Executor] ⛔ {msg}")
+        return msg
 
 class AgentExecutor:
 
@@ -285,7 +301,7 @@ class AgentExecutor:
                     return "Task cancelled."
 
                 step_num = step.get("step", "?")
-                tool     = step.get("tool", "generated_code")
+                tool     = step.get("tool") or ""   # never default to generated_code
                 desc     = step.get("description", "")
                 params   = step.get("parameters", {})
 
@@ -336,7 +352,7 @@ class AgentExecutor:
 
                         else: 
                             fix_suggestion = recovery.get("fix_suggestion", "")
-                            if fix_suggestion and tool != "generated_code":
+                            if fix_suggestion and tool != "generated_code" and _code_exec_allowed():
                                 try:
                                     fixed_step = generate_fix(step, error_msg, fix_suggestion)
                                     if speak: speak("Trying an alternative approach, sir.")

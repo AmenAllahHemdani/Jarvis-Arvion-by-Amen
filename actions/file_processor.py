@@ -451,6 +451,9 @@ def _process_code(path: Path, action: str, params: dict, speak=None) -> str:
     ext     = path.suffix.lstrip(".")
 
     if action == "run":
+        if os.environ.get("JARVIS_ALLOW_CODE_EXEC", "").strip().lower() not in ("1", "true", "yes", "on"):
+            return ("Refused: executing files is disabled for safety. "
+                    "Set JARVIS_ALLOW_CODE_EXEC=1 to enable it.")
         if ext == "py":
             try:
                 result = subprocess.run(
