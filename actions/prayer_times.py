@@ -71,7 +71,7 @@ def prayer_times(parameters=None, response=None, player=None,
     which   = (p.get("prayer") or "").strip().lower()
 
     data = _fetch(city, country, method)
-    if not data:
+    if not isinstance(data, dict) or "timings" not in data:
         return (f"I couldn't fetch prayer times for {city}, sir — check the "
                 f"city name or the connection.")
     t   = data["timings"]

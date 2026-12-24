@@ -588,6 +588,18 @@ def _process_video(path: Path, action: str, params: dict, speak=None) -> str:
         except Exception:
             return False
 
+    def _ffmpeg_failed(result, outfile) -> str | None:
+        """Return an error string if an ffmpeg run did NOT produce a valid output
+        (so we never report success on a failed encode), else None."""
+        if result.returncode != 0:
+            err = result.stderr or b""
+            if isinstance(err, (bytes, bytearray)):
+                err = err.decode(errors="ignore")
+            return f"ffmpeg error (code {result.returncode}): {str(err).strip()[-180:]}"
+        if not Path(outfile).exists() or Path(outfile).stat().st_size == 0:
+            return "ffmpeg produced no output."
+        return None
+
     if action == "info":
         try:
             result = subprocess.run(
@@ -614,10 +626,12 @@ def _process_video(path: Path, action: str, params: dict, speak=None) -> str:
             return "ffmpeg not found. Install ffmpeg to extract audio."
         out = _output_path(path, "audio", ".mp3")
         try:
-            subprocess.run(
+            result = subprocess.run(
                 ["ffmpeg", "-i", str(path), "-q:a", "0", "-map", "a", str(out), "-y"],
                 capture_output=True, timeout=300
             )
+            err = _ffmpeg_failed(result, out)
+            if err: return f"Extract audio failed — {err}"
             return f"Audio extracted. Saved: {out.name}"
         except Exception as e:
             return f"Extract audio failed: {e}"
@@ -633,7 +647,9 @@ def _process_video(path: Path, action: str, params: dict, speak=None) -> str:
             if end:
                 cmd += ["-to", str(end)]
             cmd += ["-c", "copy", str(out), "-y"]
-            subprocess.run(cmd, capture_output=True, timeout=600)
+            result = subprocess.run(cmd, capture_output=True, timeout=600)
+            err = _ffmpeg_failed(result, out)
+            if err: return f"Trim failed — {err}"
             return f"Trimmed video saved: {out.name}"
         except Exception as e:
             return f"Trim failed: {e}"
@@ -644,11 +660,13 @@ def _process_video(path: Path, action: str, params: dict, speak=None) -> str:
             return "ffmpeg not found."
         out = _output_path(path, f"frame_{timestamp.replace(':', '')}", ".jpg")
         try:
-            subprocess.run(
+            result = subprocess.run(
                 ["ffmpeg", "-i", str(path), "-ss", timestamp,
                  "-vframes", "1", str(out), "-y"],
                 capture_output=True, timeout=30
             )
+            err = _ffmpeg_failed(result, out)
+            if err: return f"Extract frame failed — {err}"
             return f"Frame extracted at {timestamp}. Saved: {out.name}"
         except Exception as e:
             return f"Extract frame failed: {e}"
@@ -659,13 +677,15 @@ def _process_video(path: Path, action: str, params: dict, speak=None) -> str:
             return "ffmpeg not found."
         out = _output_path(path, f"compressed_crf{crf}", ".mp4")
         try:
-            subprocess.run(
+            result = subprocess.run(
                 ["ffmpeg", "-i", str(path),
                  "-c:v", "libx264", "-crf", str(crf),
                  "-preset", "medium", "-c:a", "copy",
                  str(out), "-y"],
                 capture_output=True, timeout=1800
             )
+            err = _ffmpeg_failed(result, out)
+            if err: return f"Compress failed — {err}"
             before = _file_size_str(path)
             after  = _file_size_str(out)
             return f"Compressed: {before} → {after}. Saved: {out.name}"
@@ -677,11 +697,13 @@ def _process_video(path: Path, action: str, params: dict, speak=None) -> str:
             return "ffmpeg not found. Needed for video transcription."
         tmp_audio = Path(tempfile.mktemp(suffix=".mp3"))
         try:
-            subprocess.run(
+            ff = subprocess.run(
                 ["ffmpeg", "-i", str(path), "-q:a", "0", "-map", "a",
                  str(tmp_audio), "-y"],
                 capture_output=True, timeout=300
             )
+            err = _ffmpeg_failed(ff, tmp_audio)
+            if err: return f"Video transcription failed — {err}"
             result = _process_audio(tmp_audio, "transcribe", params, speak)
             return result
         except Exception as e:
@@ -728,10 +750,33 @@ def _process_archive(path: Path, action: str, params: dict, speak=None) -> str:
             return f"List failed: {e}"
 
     if action == "extract":
-        dest = Path(params.get("destination", str(path.parent / path.stem)))
+        dest = Path(params.get("destination", str(path.parent / path.stem))).resolve()
         dest.mkdir(parents=True, exist_ok=True)
         try:
-            shutil.unpack_archive(path, dest)
+            import zipfile, tarfile
+            ext = path.suffix.lower()
+
+            def _inside(name: str) -> bool:                 # block Zip-Slip / tar traversal
+                target = (dest / name).resolve()
+                return target == dest or str(target).startswith(str(dest) + os.sep)
+
+            if ext == ".zip":
+                with zipfile.ZipFile(path) as z:
+                    bad = next((n for n in z.namelist() if not _inside(n)), None)
+                    if bad:
+                        return f"Refused: archive has an unsafe path ('{bad}')."
+                    z.extractall(dest)
+            elif ext in (".tar", ".gz", ".tgz", ".bz2", ".xz"):
+                with tarfile.open(path) as tf:
+                    try:
+                        tf.extractall(dest, filter="data")   # py3.12+: strips traversal/special files
+                    except TypeError:                        # older python — validate manually
+                        bad = next((m.name for m in tf.getmembers() if not _inside(m.name)), None)
+                        if bad:
+                            return f"Refused: archive has an unsafe path ('{bad}')."
+                        tf.extractall(dest)
+            else:
+                shutil.unpack_archive(str(path), str(dest))
             return f"Extracted to: {dest}"
         except Exception as e:
             return f"Extract failed: {e}"

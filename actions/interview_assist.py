@@ -318,7 +318,8 @@ class _MeetCopilot(threading.Thread):
                                                 mime_type="audio/wav"),
                           prompt],
                 config=types.GenerateContentConfig(
-                    response_mime_type="application/json"),
+                    response_mime_type="application/json",
+                    http_options=types.HttpOptions(timeout=30000)),  # 30s — never hang the copilot
             )
             return json.loads(r.text)
         except Exception as e:

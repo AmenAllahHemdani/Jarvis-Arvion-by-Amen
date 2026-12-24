@@ -5,7 +5,25 @@ import platform
 import shutil
 import subprocess
 from pathlib import Path
+import re
 from playwright.async_api import async_playwright, TimeoutError as PlaywrightTimeout
+
+
+_ALLOWED_URL_SCHEMES = ("http", "https")
+
+def _safe_url(raw):
+    """Return a safe http(s) URL, or None to refuse. Blocks file:, javascript:,
+    data:, about:, etc. (local-file / script-URL / SSRF protection). Bare
+    domains are upgraded to https://."""
+    u = (raw or "").strip()
+    if not u:
+        return None
+    m = re.match(r"^([a-zA-Z][a-zA-Z0-9+.\-]*):", u)
+    if m:
+        if m.group(1).lower() not in _ALLOWED_URL_SCHEMES:
+            return None
+        return u
+    return "https://" + u
 
 
 def _get_default_browser_id() -> str:
@@ -260,8 +278,9 @@ class _BrowserThread:
     # ── Eylemler ─────────────────────────────────────────────────────────────
 
     async def _go_to(self, url: str) -> str:
-        if not url.startswith("http"):
-            url = "https://" + url
+        url = _safe_url(url)
+        if not url:
+            return "Refused: only http/https links are allowed, sir."
         page = await self._get_page()
         try:
             await page.goto(url, wait_until="domcontentloaded", timeout=15000)
@@ -482,7 +501,7 @@ def browser_control(
             from web_open import open_url
 
         if action == "go_to":
-            url = parameters.get("url", "")
+            url = _safe_url(parameters.get("url", ""))
         else:
             query  = parameters.get("query", "")
             engine = (parameters.get("engine") or "google").lower()
@@ -490,7 +509,7 @@ def browser_control(
             url = template.format(q=query.replace(" ", "+"))
 
         if not url:
-            result = "No URL or query provided."
+            result = "No valid URL — only http/https links are allowed, sir."
         else:
             try:
                 used = open_url(url)

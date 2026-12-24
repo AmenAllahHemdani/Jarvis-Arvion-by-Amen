@@ -218,6 +218,7 @@ def _loop(ui, stop_evt: threading.Event) -> None:
     last_scroll   = 0.0
     # left (command) hand state
     l_prev, l_cnt, l_pose = "", 0, ""
+    l_miss        = 0          # consecutive frames the command hand was missing
     last_cmd      = 0.0
     last_vol      = 0.0
     palms_since   = 0.0
@@ -267,7 +268,7 @@ def _loop(ui, stop_evt: threading.Event) -> None:
             elif rights and not lefts:
                 mouse_h, cmd_h = rights[0], (rights[1] if len(rights) > 1 else None)
             elif lefts and not rights:
-                mouse_h, cmd_h = (lefts[1] if len(lefts) > 1 else None), lefts[0]
+                mouse_h, cmd_h = None, lefts[0]   # lone left hand = commands only (no phantom mouse)
             else:
                 hands.sort(key=lambda h: h["center"][0])
                 mouse_h = hands[-1]
@@ -349,6 +350,7 @@ def _loop(ui, stop_evt: threading.Event) -> None:
 
             # ── LEFT hand: system commands ──
             if cmd_h is not None:
+                l_miss = 0
                 l_prev, l_cnt, l_pose, l_changed = confirm(
                     l_raw, l_prev, l_cnt, l_pose)
                 # volume = continuous while ☝/👇 held (like holding the key)
@@ -370,7 +372,11 @@ def _loop(ui, stop_evt: threading.Event) -> None:
                         print("[AirControl] 🖱 right click")
                     last_cmd = now
             else:
-                l_prev, l_cnt, l_pose = "", 0, ""
+                # Only reset after a SUSTAINED loss — a single-frame tracking
+                # dropout must not re-arm a held gesture (caused double-fires).
+                l_miss += 1
+                if l_miss >= 8:
+                    l_prev, l_cnt, l_pose = "", 0, ""
 
     except Exception as e:
         print(f"[AirControl] ⚠️ loop error: {e}")
