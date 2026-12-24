@@ -1165,6 +1165,7 @@ class JarvisLive:
 
         loop   = asyncio.get_event_loop()
         result = "Done."
+        ok     = True
 
         try:
             if name == "open_app":
@@ -1407,6 +1408,7 @@ class JarvisLive:
                 result = f"Unknown tool: {name}"
 
         except Exception as e:
+            ok = False
             result = f"Tool '{name}' failed: {e}"
             traceback.print_exc()
             self.speak_error(name, e)
@@ -1415,6 +1417,17 @@ class JarvisLive:
             self.ui.set_state("LISTENING")
 
         print(f"[JARVIS] 📤 {name} → {str(result)[:80]}")
+
+        # Per-tool result in the activity log (✓/✗ + ↻ retry on failure).
+        try:
+            rlow = str(result).lower()
+            soft_fail = any(w in rlow for w in (
+                "failed", "error", "could not", "couldn't",
+                "unable", "unknown tool", "no such", "not found"))
+            self.ui.log_tool(name, ok and not soft_fail,
+                             "" if (ok and not soft_fail) else str(result)[:80])
+        except Exception:
+            pass
 
         return types.FunctionResponse(
             id=fc.id, name=name,

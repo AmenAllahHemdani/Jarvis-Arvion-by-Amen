@@ -1121,6 +1121,8 @@ class LogWidget(QTextEdit):
         if   tl.startswith("you:"):    self._tag = "you"
         elif tl.startswith("jarvis:"): self._tag = "ai"
         elif tl.startswith("file:"):   self._tag = "file"
+        elif tl.startswith("✓"):       self._tag = "file"   # tool ok → green
+        elif tl.startswith("✗"):       self._tag = "err"    # tool failed → red
         elif "err" in tl:              self._tag = "err"
         else:                          self._tag = "sys"
         self._tmr.start(6)
@@ -1871,6 +1873,7 @@ class MainWindow(QMainWindow):
     _iv_ctl     = pyqtSignal(str)            # interview window: "open"|"close"
     _iv_sig     = pyqtSignal(str, str)       # interview feed: kind, text
     _region_sig = pyqtSignal()               # show region selector (cb in _region_cb)
+    _tool_sig   = pyqtSignal(str, bool, str) # tool name, ok?, detail — per-tool result
 
     def __init__(self, face_path: str):
         super().__init__()
@@ -1929,7 +1932,9 @@ class MainWindow(QMainWindow):
         self._metric_tmr.start(2000)
         self._update_metrics()
 
+        self._last_cmd = ""                       # last command, for ↻ retry
         self._log_sig.connect(self._on_log)
+        self._tool_sig.connect(self._on_tool)
         self._state_sig.connect(self._apply_state)
         self._badge_sig.connect(self._apply_badge)
         self._offer_sig.connect(self._show_offer)
@@ -2130,10 +2135,37 @@ class MainWindow(QMainWindow):
         self._log.append_log(text)
         low = text.lstrip().lower()
         if low.startswith("you:"):
-            self._add_chat("user", text.split(":", 1)[1].strip())
+            msg = text.split(":", 1)[1].strip()
+            self._add_chat("user", msg)
+            if msg:
+                self._last_cmd = msg          # remember for ↻ retry
         elif low.startswith("jarvis:"):
             self._add_chat("ai", text.split(":", 1)[1].strip())
         self._save_history()
+
+    def _on_tool(self, tool: str, ok: bool, detail: str = ""):
+        """Render a per-tool result line in the activity log. On failure, reveal
+        the ↻ RETRY LAST button so the user can re-run the command in one click."""
+        tool = (tool or "tool").replace("_", " ")
+        if ok:
+            self._log.append_log(f"✓ {tool} — done")
+            if getattr(self, "_retry_btn", None):
+                self._retry_btn.hide()
+        else:
+            d = f" — {detail}" if detail else ""
+            self._log.append_log(f"✗ {tool} failed{d}")
+            if getattr(self, "_retry_btn", None):
+                self._retry_btn.setVisible(bool(self._last_cmd))
+
+    def _retry_last(self):
+        """Re-run the last command (triggered by the ↻ RETRY LAST button)."""
+        cmd = getattr(self, "_last_cmd", "")
+        if not cmd:
+            return
+        if getattr(self, "_retry_btn", None):
+            self._retry_btn.hide()
+        self._log.append_log("SYS: retrying last command…")
+        self._run_command("cmd", cmd)
 
     def _run_command(self, kind: str, payload: str):
         """Run a built-in command. ``local`` commands act instantly; the rest are
@@ -2680,7 +2712,22 @@ class MainWindow(QMainWindow):
             l.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
             return l
 
-        lay.addWidget(_sec("ACTIVITY LOG"))
+        alog_row = QHBoxLayout(); alog_row.setContentsMargins(0, 0, 0, 0); alog_row.setSpacing(6)
+        alog_row.addWidget(_sec("ACTIVITY LOG"))
+        alog_row.addStretch(1)
+        self._retry_btn = QPushButton("↻ RETRY LAST")
+        self._retry_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._retry_btn.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        self._retry_btn.setFixedHeight(18)
+        self._retry_btn.setStyleSheet(
+            f"QPushButton {{ color: {C.RED}; background: transparent;"
+            f" border: 1px solid {C.RED}; border-radius: 3px; padding: 0 7px; }}"
+            f"QPushButton:hover {{ color: {C.WHITE}; background: {C.CRIMSON}; }}")
+        self._retry_btn.clicked.connect(self._retry_last)
+        self._retry_btn.hide()
+        alog_row.addWidget(self._retry_btn)
+        alw = QWidget(); alw.setStyleSheet("background: transparent;"); alw.setLayout(alog_row)
+        lay.addWidget(alw)
         self._log = LogWidget()
         self._log.setFixedHeight(104)
         lay.addWidget(self._log)
@@ -3053,6 +3100,11 @@ class JarvisUI:
 
     def write_log(self, text: str):
         self._win._log_sig.emit(text)
+
+    def log_tool(self, tool: str, ok: bool, detail: str = ""):
+        """Thread-safe: record a per-tool result (✓/✗) in the activity log and,
+        on failure, surface the ↻ RETRY LAST button."""
+        self._win._tool_sig.emit(str(tool), bool(ok), str(detail)[:80])
 
     def set_badge(self, which: str, text: str, color: str = "#00ff88"):
         """Thread-safe badge update: which in {'core', 'bridge', 'model'}."""
