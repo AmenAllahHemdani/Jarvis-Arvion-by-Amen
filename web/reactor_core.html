@@ -25,14 +25,16 @@
       TXT="#91aab7", GRID="rgba(49,90,105,0.09)";
 
   // external state hooks (from PyQt ReactorView) — kept for API compatibility
-  var muted=false, speaking=false, state="IDLE";
+  var muted=false, speaking=false, state="IDLE", level=0, lvl=0;
   window.setMuted=function(v){muted=!!v;}; window.setSpeaking=function(v){speaking=!!v;}; window.setState=function(v){state=String(v||"");};
+  // live audio level 0..1 — core pulses with the user's voice / a playing song
+  window.setLevel=function(v){ v=+v; level=v>0?(v>1?1:v):0; };
 
   function resize(){
     W=cv.clientWidth; H=cv.clientHeight;
     cv.width=Math.max(2,W*dpr); cv.height=Math.max(2,H*dpr);
     ctx.setTransform(dpr,0,0,dpr,0,0);
-    cx=W/2; cy=H/2; R=Math.min(W,H)*0.47;    // dial nearly fills the height
+    cx=W/2; cy=H/2; R=Math.min(W,H)*0.40;    // smaller dial, leaves a margin
   }
   window.addEventListener("resize",resize); resize();
 
@@ -48,6 +50,8 @@
 
   function frame(){
     t++;
+    lvl += (level - lvl) * 0.25;          // smoothed audio level
+    var react = lvl;                      // 0..1 → core swells & brightens
     var rot = reduce?0:t;
     // Mic OPEN (not muted) → blue core; mic MUTED → red core.
     if (muted){ RED="#ff315b"; REDM="rgba(255,49,91,"; REDL="rgba(255,120,150,"; REDG="rgba(255,80,110,"; }
@@ -126,10 +130,10 @@
 
     /* ---------- RED CORE SPHERE ---------- */
     var pulse = reduce?0:Math.sin(t*0.03);
-    var Rc=R*0.20*(1+0.015*pulse);
-    // restrained glow
+    var Rc=R*0.20*(1+0.015*pulse + 0.30*react);     // swells with voice / song
+    // restrained glow (brightens with audio level)
     var gg=ctx.createRadialGradient(cx,cy,0,cx,cy,Rc*1.35);
-    gg.addColorStop(0,REDG+(0.22+0.05*pulse)+")");
+    gg.addColorStop(0,REDG+(0.22+0.05*pulse+0.55*react)+")");
     gg.addColorStop(0.55,REDM+"0.10)");
     gg.addColorStop(1,REDM+"0)");
     ctx.fillStyle=gg; ctx.beginPath(); ctx.arc(cx,cy,Rc*1.35,0,6.2832); ctx.fill();
@@ -153,8 +157,8 @@
       for(var nm=0;nm<4;nm++){ var na=nm*1.5708+srot*1.3;
         var nx=cx+nrw*Math.cos(na), ny=cy+Rc*nf+nrw*Math.sin(na)*0.26;
         ctx.fillStyle=REDL+"0.9)"; ctx.beginPath(); ctx.arc(nx,ny,1.4,0,6.2832); ctx.fill(); } }
-    // tiny white-hot center (small, not a big blob)
-    var wc=R*0.028*(1+0.06*pulse);
+    // tiny white-hot center (small, not a big blob) — flares with audio level
+    var wc=R*0.028*(1+0.06*pulse + 0.9*react);
     var wg=ctx.createRadialGradient(cx,cy,0,cx,cy,wc*2.2);
     wg.addColorStop(0,"rgba(255,255,255,0.95)"); wg.addColorStop(0.5,REDL+"0.5)"); wg.addColorStop(1,REDL+"0)");
     ctx.fillStyle=wg; ctx.beginPath(); ctx.arc(cx,cy,wc*2.2,0,6.2832); ctx.fill();

@@ -59,9 +59,11 @@ API_FILE   = CONFIG_DIR / "api_keys.json"
 HISTORY_FILE = CONFIG_DIR / "ui_history.json"   # persisted conversation + activity log
 
 _DEFAULT_W, _DEFAULT_H = 1200, 940
-_MIN_W,     _MIN_H     = 1000, 620
-_LEFT_W  = 256
-_RIGHT_W = 340
+# Smaller minimums + narrower side panels so the whole 3-column UI fits in a
+# compact window without a horizontal scroll (min content ≈ 224+160+300 = 684).
+_MIN_W,     _MIN_H     = 720, 520
+_LEFT_W  = 224
+_RIGHT_W = 300
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 
@@ -385,12 +387,14 @@ class HudCanvas(QWidget):
     def __init__(self, face_path: str, parent=None):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
-        self.setMinimumSize(300, 300)
+        self.setMinimumSize(160, 160)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
         self.muted    = False
         self.speaking = False
         self.state    = "INITIALISING"
+        self.level    = 0.0      # live audio level 0..1 (voice / song)
+        self._lvl     = 0.0      # smoothed
 
         self._tick       = 0
         self._scale      = 1.0
@@ -429,8 +433,13 @@ class HudCanvas(QWidget):
         except Exception:
             self._face_px = None
 
+    def set_level(self, v: float):
+        """Live audio level 0..1 — the core pulses with the user's voice / song."""
+        self.level = max(0.0, min(1.0, float(v)))
+
     def _step(self):
         self._tick += 1
+        self._lvl += (max(0.0, min(1.0, self.level)) - self._lvl) * 0.3
         now = time.time()
         if now - self._last_t > (0.12 if self.speaking else 0.5):
             if self.speaking:
@@ -445,8 +454,9 @@ class HudCanvas(QWidget):
             self._last_t = now
 
         sp = 0.38 if self.speaking else 0.15
-        self._scale += (self._tgt_scale - self._scale) * sp
-        self._halo  += (self._tgt_halo  - self._halo)  * sp
+        # live audio level makes the core swell/brighten with voice or music
+        self._scale += (self._tgt_scale + self._lvl * 0.14 - self._scale) * sp
+        self._halo  += (self._tgt_halo  + self._lvl * 120  - self._halo)  * sp
 
         speeds = [1.3, -0.9, 2.0] if self.speaking else [0.55, -0.35, 0.9]
         for i, spd in enumerate(speeds):
@@ -489,7 +499,7 @@ class HudCanvas(QWidget):
 
         W, H = self.width(), self.height()
         cx, cy = W / 2, H / 2
-        fw = min(W, H)
+        fw = min(W, H) * 0.84          # smaller overall reactor (leave a margin)
 
         # grid dots
         p.setPen(QPen(qcol(C.PRI_GHO), 1))
@@ -1851,7 +1861,9 @@ class ReactorView(QWidget):
         self._muted = False
         self._state = "INITIALISING"
         self._speaking = False
+        self._level = 0.0
         self._ready = False
+        self.setMinimumSize(160, 160)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         self._view = QWebEngineView(self)
@@ -1894,6 +1906,11 @@ class ReactorView(QWidget):
     @speaking.setter
     def speaking(self, v): self._speaking = bool(v); self._push("setSpeaking", self._speaking)
 
+    def set_level(self, v: float):
+        """Live audio level 0..1 — forwarded to the HTML core (window.setLevel)."""
+        self._level = max(0.0, min(1.0, float(v)))
+        self._push("setLevel", self._level)
+
 
 class MainWindow(QMainWindow):
     _log_sig    = pyqtSignal(str)
@@ -1908,6 +1925,7 @@ class MainWindow(QMainWindow):
     _region_sig = pyqtSignal()               # show region selector (cb in _region_cb)
     _tool_sig   = pyqtSignal(str, bool, str) # tool name, ok?, detail — per-tool result
     _hotkey_sig = pyqtSignal()               # global summon hotkey pressed
+    _level_sig  = pyqtSignal(float)          # live audio level 0..1 → reactor pulse
 
     def __init__(self, face_path: str):
         super().__init__()
@@ -1971,6 +1989,7 @@ class MainWindow(QMainWindow):
         self._log_sig.connect(self._on_log)
         self._tool_sig.connect(self._on_tool)
         self._hotkey_sig.connect(self._on_hotkey)
+        self._level_sig.connect(self._apply_level)
         self._state_sig.connect(self._apply_state)
         self._badge_sig.connect(self._apply_badge)
         self._offer_sig.connect(self._show_offer)
@@ -3085,6 +3104,12 @@ class MainWindow(QMainWindow):
         self.hud.state    = state
         self.hud.speaking = (state == "SPEAKING")
 
+    def _apply_level(self, level: float):
+        try:
+            self.hud.set_level(level)
+        except Exception:
+            pass
+
     def _check_config(self) -> bool:
         if not API_FILE.exists(): return False
         try:
@@ -3187,6 +3212,10 @@ class JarvisUI:
 
     def set_state(self, state: str):
         self._win._state_sig.emit(state)
+
+    def set_level(self, level: float):
+        """Thread-safe: live audio level 0..1 → reactor core pulses with it."""
+        self._win._level_sig.emit(float(level))
 
     def write_log(self, text: str):
         self._win._log_sig.emit(text)

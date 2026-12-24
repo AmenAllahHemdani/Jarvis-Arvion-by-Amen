@@ -924,6 +924,7 @@ class JarvisLive:
         self._echo_risk        = True
         self._echo_checked_at  = 0.0
         self._speech_tail_until = 0.0
+        self._lvl_sent_at      = 0.0        # throttle for reactor audio level
         self.ui.on_text_command = self._on_text_command
         # Global summon hotkey (⌃⌥J): wake Jarvis to listen without the wake word.
         try:
@@ -1544,6 +1545,18 @@ class JarvisLive:
                 if self._wake_detector.feed(indata.copy()):
                     loop.call_soon_threadsafe(self._wake_up)
                 return
+
+            # feed the reactor a live audio level so the core pulses with the
+            # user's voice (and any sound the mic hears, incl. a playing song)
+            try:
+                now_l = time.monotonic()
+                if now_l - self._lvl_sent_at > 0.04:          # ~25 fps
+                    self._lvl_sent_at = now_l
+                    rms = float((indata.astype("float32") ** 2).mean()) ** 0.5
+                    self.ui.set_level(max(0.0, min(1.0, rms / 1800.0)))
+            except Exception:
+                pass
+
             with self._speaking_lock:
                 jarvis_speaking = self._is_speaking
 
