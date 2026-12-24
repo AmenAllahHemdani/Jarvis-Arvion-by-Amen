@@ -487,13 +487,13 @@ class HudCanvas(QWidget):
 
         r_face = fw * 0.31
 
-        # halo glow (kept tight so crimson stays in the core zone)
+        # halo glow (tight bloom in the core zone; blue when mic open, red if muted)
+        halo_rgb = (255, 49, 91) if self.muted else (31, 168, 255)
         for i in range(10):
             r   = r_face * (1.0 - i * 0.06)
             frc = 1.0 - i / 10
             a   = max(0, min(255, int(self._halo * 0.085 * frc)))
-            col = qcol(C.CRIMSON, a)        # crimson core bloom
-            p.setPen(QPen(col, 1.5)); p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(*halo_rgb, a), 1.5)); p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawEllipse(QRectF(cx - r, cy - r, r * 2, r * 2))
 
         # pulse rings
@@ -592,30 +592,51 @@ class HudCanvas(QWidget):
             p.drawLine(QPointF(bx, by), QPointF(bx + dx * bl, by))
             p.drawLine(QPointF(bx, by), QPointF(bx, by + dy * bl))
 
-        # ================= CRIMSON ARC-REACTOR CORE =================
+        # ================= ARC-REACTOR CORE =================
+        # Core is BLUE when the mic is open (listening/speaking), RED when muted —
+        # matching the WebEngine reactor (reactor_core.html).
         sc     = self._scale
         R      = fw * 0.30 * sc
         glow_a = min(255, int(90 + self._halo * 1.3))
 
-        # ambient crimson bloom
+        if self.muted:                          # ---- muted → red core ----
+            core_main = (255, 49, 91)
+            c_bloom   = [(255, 60, 100), (165, 18, 48), (40, 4, 16)]
+            c_disc    = [(44, 6, 18), (24, 3, 12), (9, 1, 5)]
+            c_fil     = (255, 150, 178)
+            c_grid    = (255, 210, 220)
+            c_neb     = [(255,255,255),(255,220,230),(255,92,132),(206,32,78),(110,8,36)]
+            c_nuc     = [(255,255,255),(255,212,226),(255,120,150)]
+        else:                                   # ---- mic open → blue core ----
+            core_main = (31, 168, 255)
+            c_bloom   = [(80, 185, 255), (18, 92, 165), (6, 22, 44)]
+            c_disc    = [(8, 26, 46), (4, 16, 30), (1, 6, 14)]
+            c_fil     = (150, 205, 255)
+            c_grid    = (200, 226, 255)
+            c_neb     = [(255,255,255),(224,240,255),(96,178,255),(32,120,220),(8,46,120)]
+            c_nuc     = [(255,255,255),(214,236,255),(120,185,255)]
+        cmain = QColor(*core_main)
+
+        # ambient bloom
         bloom = QRadialGradient(cx, cy, R * 1.55)
-        bloom.setColorAt(0.0, QColor(255, 60, 100, int(glow_a * 0.7)))
-        bloom.setColorAt(0.45, QColor(165, 18, 48, 70))
-        bloom.setColorAt(1.0, QColor(40, 4, 16, 0))
+        bloom.setColorAt(0.0,  QColor(*c_bloom[0], int(glow_a * 0.7)))
+        bloom.setColorAt(0.45, QColor(*c_bloom[1], 70))
+        bloom.setColorAt(1.0,  QColor(*c_bloom[2], 0))
         p.setPen(Qt.PenStyle.NoPen); p.setBrush(QBrush(bloom))
         p.drawEllipse(QPointF(cx, cy), R * 1.55, R * 1.55)
 
         # dark machined housing disc
         disc = QRadialGradient(cx, cy, R)
-        disc.setColorAt(0.0, QColor(44, 6, 18, 238))
-        disc.setColorAt(0.72, QColor(24, 3, 12, 234))
-        disc.setColorAt(1.0, QColor(9, 1, 5, 220))
+        disc.setColorAt(0.0,  QColor(*c_disc[0], 238))
+        disc.setColorAt(0.72, QColor(*c_disc[1], 234))
+        disc.setColorAt(1.0,  QColor(*c_disc[2], 220))
         p.setBrush(QBrush(disc)); p.setPen(Qt.PenStyle.NoPen)
         p.drawEllipse(QPointF(cx, cy), R, R)
 
         # outer housing rim (bloom + crisp)
         for w_e, a_e in [(7, 45), (3, 130), (1.4, 240)]:
-            p.setPen(QPen(qcol(C.CRIMSON, a_e), w_e)); p.setBrush(Qt.BrushStyle.NoBrush)
+            rc = QColor(*core_main, a_e)
+            p.setPen(QPen(rc, w_e)); p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawEllipse(QPointF(cx, cy), R, R)
 
         # segmented energy coils inside the rim
@@ -625,13 +646,13 @@ class HudCanvas(QWidget):
         crect = QRectF(cx - cr, cy - cr, cr * 2, cr * 2)
         for k in range(n_coil):
             a0 = k * seg + rot
-            p.setPen(QPen(qcol(C.CRIMSON, 55), 6)); p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(*core_main, 55), 6)); p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawArc(crect, int(a0 * 16), int((seg - 7) * 16))
-            p.setPen(QPen(qcol(C.CRIMSON, 215), 2))
+            p.setPen(QPen(QColor(*core_main, 215), 2))
             p.drawArc(crect, int(a0 * 16), int((seg - 7) * 16))
 
         # radial spokes from the coils toward the core
-        p.setPen(QPen(qcol(C.CRIMSON, 90), 1))
+        p.setPen(QPen(QColor(*core_main, 90), 1))
         for k in range(n_coil):
             a = math.radians(k * seg + rot + seg / 2)
             p.drawLine(QPointF(cx + math.cos(a) * R * 0.74, cy + math.sin(a) * R * 0.74),
@@ -649,10 +670,10 @@ class HudCanvas(QWidget):
             p.drawEllipse(QPointF(cx + math.cos(a) * cr, cy + math.sin(a) * cr), 2.2, 2.2)
 
         if self._face_px:
-            # circular portrait set in a crimson housing
+            # circular portrait set in the housing
             pr = R * 0.5
             for w_e, a_e in [(6, 50), (2.4, 220)]:
-                p.setPen(QPen(qcol(C.CRIMSON, a_e), w_e)); p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(QColor(*core_main, a_e), w_e)); p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawEllipse(QPointF(cx, cy), pr, pr)
             fsz    = int(pr * 1.9)
             scaled = self._face_px.scaled(
@@ -660,16 +681,16 @@ class HudCanvas(QWidget):
                 Qt.TransformationMode.SmoothTransformation)
             p.drawPixmap(int(cx - fsz / 2), int(cy - fsz / 2), scaled)
         else:
-            # ---- nebula-plasma core inside a wireframe globe ----
+            # ---- plasma core inside a wireframe globe ----
             s = R * 0.5
 
             # soft, cloud-like nebula bloom (fades out, no hard edge)
             neb = QRadialGradient(cx, cy, s * 1.38)
-            neb.setColorAt(0.00, QColor(255, 255, 255, 255))
-            neb.setColorAt(0.14, QColor(255, 220, 230, 255))
-            neb.setColorAt(0.34, QColor(255, 92, 132, 225))
-            neb.setColorAt(0.62, QColor(206, 32, 78, 150))
-            neb.setColorAt(1.00, QColor(110, 8, 36, 0))
+            neb.setColorAt(0.00, QColor(*c_neb[0], 255))
+            neb.setColorAt(0.14, QColor(*c_neb[1], 255))
+            neb.setColorAt(0.34, QColor(*c_neb[2], 225))
+            neb.setColorAt(0.62, QColor(*c_neb[3], 150))
+            neb.setColorAt(1.00, QColor(*c_neb[4], 0))
             p.setBrush(QBrush(neb)); p.setPen(Qt.PenStyle.NoPen)
             p.drawEllipse(QPointF(cx, cy), s * 1.38, s * 1.38)
 
@@ -679,14 +700,14 @@ class HudCanvas(QWidget):
                 fa = 40 + int(150 * (0.5 + 0.5 * math.sin(k * 1.7 + self._tick * 0.2)))
                 r1 = s * 0.22
                 r2 = s * (0.90 + 0.25 * math.sin(k * 2.3 + self._tick * 0.15))
-                p.setPen(QPen(QColor(255, 150, 178, min(200, fa)), 1))
+                p.setPen(QPen(QColor(*c_fil, min(200, fa)), 1))
                 p.drawLine(QPointF(cx + math.cos(a) * r1, cy + math.sin(a) * r1),
                            QPointF(cx + math.cos(a) * r2, cy + math.sin(a) * r2))
 
             # wireframe globe — parallels (latitudes) + meridians (longitudes)
             Rs  = s * 1.08
             rot = math.radians(self._tick * 0.5)
-            grid = (255, 210, 220)
+            grid = c_grid
             p.setBrush(Qt.BrushStyle.NoBrush)
             for f in (-0.75, -0.4, 0.0, 0.4, 0.75):
                 yoff = Rs * f
@@ -702,7 +723,7 @@ class HudCanvas(QWidget):
             p.setPen(QPen(QColor(*grid, 150), 1.2))
             p.drawEllipse(QPointF(cx, cy), Rs, Rs)
 
-            # blue particle nodes sitting on the globe
+            # bright particle nodes sitting on the globe (white-cyan highlights)
             p.setPen(Qt.PenStyle.NoPen)
             for f in (-0.7, -0.35, 0.0, 0.35, 0.7):
                 yoff = Rs * f
@@ -721,9 +742,9 @@ class HudCanvas(QWidget):
             # pulsing white-hot nucleus
             pulse = 0.34 + 0.06 * math.sin(self._tick * 0.12)
             hp = QRadialGradient(cx, cy, s * pulse)
-            hp.setColorAt(0.0, QColor(255, 255, 255, 255))
-            hp.setColorAt(0.5, QColor(255, 212, 226, 200))
-            hp.setColorAt(1.0, QColor(255, 120, 150, 0))
+            hp.setColorAt(0.0, QColor(*c_nuc[0], 255))
+            hp.setColorAt(0.5, QColor(*c_nuc[1], 200))
+            hp.setColorAt(1.0, QColor(*c_nuc[2], 0))
             p.setBrush(QBrush(hp)); p.setPen(Qt.PenStyle.NoPen)
             p.drawEllipse(QPointF(cx, cy), s * pulse, s * pulse)
 
