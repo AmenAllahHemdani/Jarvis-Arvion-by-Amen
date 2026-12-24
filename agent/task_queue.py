@@ -156,12 +156,24 @@ class TaskQueue:
                         pass
 
             if task:
-                threading.Thread(
-                    target=self._run_task,
-                    args=(task,),
-                    daemon=True,
-                    name=f"AgentTask-{task.task_id}"
-                ).start()
+                try:
+                    threading.Thread(
+                        target=self._run_task,
+                        args=(task,),
+                        daemon=True,
+                        name=f"AgentTask-{task.task_id}"
+                    ).start()
+                except Exception as e:
+                    # Thread failed to start — release the slot so the queue does
+                    # NOT deadlock (otherwise _active_count leaks and _next_task
+                    # returns None forever).
+                    print(f"[TaskQueue] ⚠️ could not start task thread: {e}")
+                    with self._lock:
+                        task.status = TaskStatus.FAILED
+                        task.error  = f"thread start failed: {e}"
+                        self._active_count = max(0, self._active_count - 1)
+                    with self._condition:
+                        self._condition.notify()
 
     def _next_task(self) -> Task | None:
         if self._active_count >= self._max_concurrent:
@@ -199,9 +211,12 @@ class TaskQueue:
 
         except Exception as e:
             with self._lock:
-                task.status = TaskStatus.FAILED
-                task.error  = str(e)
-                self._active_count -= 1
+                if task.cancel_flag.is_set():
+                    task.status = TaskStatus.CANCELLED
+                else:
+                    task.status = TaskStatus.FAILED
+                    task.error  = str(e)
+                self._active_count = max(0, self._active_count - 1)
             print(f"[TaskQueue] ❌ Failed: [{task.task_id}] {e}")
 
         with self._condition:

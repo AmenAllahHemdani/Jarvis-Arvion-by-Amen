@@ -3,6 +3,7 @@ import sys
 import time
 import base64
 import logging
+import threading
 from pathlib import Path
 from typing import Optional
 
@@ -64,8 +65,9 @@ MODELS_URL        = "https://openrouter.ai/api/v1/models"
 MODELS_CACHE_TTL  = 3600  # re-discover hourly
 
 _models_cache: dict = {"ts": 0.0, "text": [], "vision": []}
-_models_lock  = __import__("threading").Lock()
+_models_lock  = threading.Lock()
 _dead_models: set[str] = set()   # 404'd this session — model no longer exists
+_state_lock   = threading.Lock() # guards _dead_models / _rate_limited / _account_limited_until across threads
 
 
 def _rank(model_id: str) -> int:
@@ -112,7 +114,9 @@ def _get_pool(kind: str, api_key: str) -> list[str]:
         if time.time() - _models_cache["ts"] > MODELS_CACHE_TTL:
             _discover_models(api_key)
         pool = _models_cache["vision" if kind == "vision" else "text"]
-        return [m for m in pool if m not in _dead_models] or list(pool)
+        with _state_lock:
+            dead = set(_dead_models)
+        return [m for m in pool if m not in dead] or list(pool)
 
 API_URL               = "https://openrouter.ai/api/v1/chat/completions"
 DEFAULT_MAX_TOKENS    = 4096
@@ -289,6 +293,7 @@ class OpenRouterClient:
 
     def __init__(self) -> None:
         self._api_key: Optional[str] = None
+        self._tls = threading.local()   # per-thread net-error flag (shared client, many threads)
 
     @property
     def api_key(self) -> str:
@@ -324,16 +329,18 @@ class OpenRouterClient:
         return _get_pool("vision", self.api_key)
 
     def _is_rate_limited(self, model: str) -> bool:
-        ts = _rate_limited.get(model)
-        if ts is None:
-            return False
-        if time.time() - ts > RATE_LIMIT_COOLDOWN:
-            del _rate_limited[model]
-            return False
-        return True
+        with _state_lock:
+            ts = _rate_limited.get(model)
+            if ts is None:
+                return False
+            if time.time() - ts > RATE_LIMIT_COOLDOWN:
+                del _rate_limited[model]
+                return False
+            return True
 
     def _mark_rate_limited(self, model: str) -> None:
-        _rate_limited[model] = time.time()
+        with _state_lock:
+            _rate_limited[model] = time.time()
         logger.warning(
             f"[OpenRouter] Rate limited: {model} — "
             f"cooling down for {RATE_LIMIT_COOLDOWN}s"
@@ -388,7 +395,8 @@ class OpenRouterClient:
                 if resp.status_code in (403, 404):
                     # 404: model removed. 403: model needs an account-level
                     # data-policy opt-in — either way, retrying is pointless.
-                    _dead_models.add(model)
+                    with _state_lock:
+                        _dead_models.add(model)
                     logger.warning(f"[OpenRouter] {model} unavailable "
                                    f"({resp.status_code}) — dropped from pool")
                     return None
@@ -399,7 +407,7 @@ class OpenRouterClient:
                 )
 
             except requests.exceptions.ConnectionError:
-                self._net_err = True
+                self._tls.net_err = True
                 logger.warning(f"[OpenRouter] {model} → network unreachable")
                 return None
             except requests.exceptions.Timeout:
@@ -451,18 +459,18 @@ class OpenRouterClient:
 
         limited_streak = 0
         net_streak     = 0
-        self._net_err  = False
+        self._tls.net_err = False
         for m in pool:
             if self._is_rate_limited(m):
                 continue
             logger.info(f"[OpenRouter] Trying: {m}")
-            self._net_err = False
+            self._tls.net_err = False
             result = self._call(m, messages, max_tokens, temperature, response_format)
             if result:
                 logger.info(f"[OpenRouter] ✓ Success: {m}")
                 return result
 
-            if self._net_err:
+            if getattr(self._tls, "net_err", False):
                 net_streak += 1
                 if net_streak >= 2:          # offline — stop walking the pool
                     logger.warning("[OpenRouter] Network down → local brain")
@@ -473,10 +481,13 @@ class OpenRouterClient:
             # distinguish "this model is busy" from "my whole account is
             # capped": several different models 429ing back-to-back means
             # the account hit OpenRouter's free-tier limit — stop hammering.
-            if _rate_limited.get(m, 0) > time.time() - 2:
+            with _state_lock:
+                recently_limited = _rate_limited.get(m, 0) > time.time() - 2
+            if recently_limited:
                 limited_streak += 1
                 if limited_streak >= 4:
-                    _account_limited_until = time.time() + 180
+                    with _state_lock:
+                        _account_limited_until = time.time() + 180
                     raise RuntimeError(
                         "[OpenRouter] Account-wide free-tier rate limit hit "
                         "(~50 req/day without credits; a one-time $10 credit "
