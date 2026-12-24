@@ -44,6 +44,7 @@ def _base_dir() -> Path:
 BASE_DIR   = _base_dir()
 CONFIG_DIR = BASE_DIR / "config"
 API_FILE   = CONFIG_DIR / "api_keys.json"
+HISTORY_FILE = CONFIG_DIR / "ui_history.json"   # persisted conversation + activity log
 
 _DEFAULT_W, _DEFAULT_H = 1200, 940
 _MIN_W,     _MIN_H     = 1000, 620
@@ -1082,6 +1083,7 @@ class LogWidget(QTextEdit):
             }}
         """)
         self._queue: list[str] = []
+        self.history: list[str] = []     # timestamped lines, for persistence
         self._typing  = False
         self._text    = ""
         self._pos     = 0
@@ -1093,8 +1095,18 @@ class LogWidget(QTextEdit):
     def append_log(self, text: str):
         self._sig.emit(text)
 
+    def restore(self, lines):
+        """Bulk-insert saved log lines at startup (no typewriter animation)."""
+        for ln in (lines or [])[-120:]:
+            self.append(ln)
+        self.history = list((lines or [])[-200:])
+
     def _enqueue(self, text: str):
-        self._queue.append(time.strftime("[%H:%M:%S] ") + text)
+        line = time.strftime("[%H:%M:%S] ") + text
+        self.history.append(line)
+        if len(self.history) > 200:
+            del self.history[:-200]
+        self._queue.append(line)
         if not self._typing:
             self._next()
 
@@ -1865,6 +1877,9 @@ class MainWindow(QMainWindow):
         self.on_text_command  = None
         self._muted           = False
         self._current_file: str | None = None
+        self._chat_hist: list[dict] = []
+        self._hist_tmr = QTimer(self); self._hist_tmr.setSingleShot(True)
+        self._hist_tmr.timeout.connect(self._write_history)
 
         central = QWidget()
         central.setStyleSheet(f"background: {C.BG};")
@@ -1926,6 +1941,8 @@ class MainWindow(QMainWindow):
         self._ready = self._check_config()
         if not self._ready:
             self._show_setup()
+
+        self._load_history()
 
         sc_mute = QShortcut(QKeySequence("F4"), self)
         sc_mute.activated.connect(self._toggle_mute)
@@ -2055,6 +2072,46 @@ class MainWindow(QMainWindow):
                                     self._chat_bubble(role, text))
         QTimer.singleShot(0, lambda: self._chat_scroll.verticalScrollBar().setValue(
             self._chat_scroll.verticalScrollBar().maximum()))
+        self._chat_hist.append({"role": role, "text": text})
+        self._save_history()
+
+    # ── persistence: conversation + activity log survive restarts ──
+    def _save_history(self):
+        # debounced — batch rapid updates into one write
+        if hasattr(self, "_hist_tmr"):
+            self._hist_tmr.start(1500)
+
+    def _write_history(self):
+        try:
+            data = {"chat": self._chat_hist[-100:],
+                    "log":  getattr(self._log, "history", [])[-200:]}
+            HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
+            HISTORY_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=1),
+                                    encoding="utf-8")
+        except Exception as e:
+            print(f"[UI] history save failed: {e}")
+
+    def _load_history(self):
+        chat, log = [], []
+        try:
+            if HISTORY_FILE.exists():
+                d = json.loads(HISTORY_FILE.read_text(encoding="utf-8"))
+                chat = d.get("chat") or []
+                log  = d.get("log") or []
+        except Exception as e:
+            print(f"[UI] history load failed: {e}")
+        if log:
+            self._log.restore(log)
+        for m in chat[-100:]:                       # replay bubbles directly (no re-save)
+            r, t = m.get("role", "ai"), m.get("text", "")
+            if t:
+                self._chat_lay.insertWidget(self._chat_lay.count() - 1,
+                                            self._chat_bubble(r, t))
+        self._chat_hist = list(chat[-100:])
+        if not self._chat_hist:
+            self._add_chat("ai", "J.A.R.V.I.S. online. How may I help you, sir?")
+        QTimer.singleShot(0, lambda: self._chat_scroll.verticalScrollBar().setValue(
+            self._chat_scroll.verticalScrollBar().maximum()))
 
     def _on_log(self, text: str):
         """Append to the activity log, and mirror conversation lines
@@ -2066,6 +2123,7 @@ class MainWindow(QMainWindow):
             self._add_chat("user", text.split(":", 1)[1].strip())
         elif low.startswith("jarvis:"):
             self._add_chat("ai", text.split(":", 1)[1].strip())
+        self._save_history()
 
     def _run_command(self, kind: str, payload: str):
         """Run a built-in command. ``local`` commands act instantly; the rest are
@@ -2484,7 +2542,7 @@ class MainWindow(QMainWindow):
         chat_scroll.setWidget(chat_body)
         self._chat_scroll = chat_scroll
         lay.addWidget(chat_scroll, stretch=1)
-        self._add_chat("ai", "J.A.R.V.I.S. online. How may I help you, sir?")
+        # (greeting / prior conversation is restored by _load_history at startup)
 
         # ── suggestion / offer card (hidden until Jarvis offers something) ──
         self._offer_card = QFrame()
