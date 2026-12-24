@@ -2395,10 +2395,10 @@ class MainWindow(QMainWindow):
         self._date_lbl.setText(time.strftime("%a %d %b %Y"))
 
     def _build_left_panel(self) -> QWidget:
-        # No scroll area — the sidebar is sized to always fit the window.
+        # Inner content widget; wrapped in a scroll area below so the expanded
+        # command palette never collides with NOW PLAYING on short windows.
         w = QWidget()
-        w.setFixedWidth(_LEFT_W)
-        w.setStyleSheet(f"background: {C.DARK}; border-right: 1px solid {C.BORDER};")
+        w.setStyleSheet(f"background: {C.DARK};")
         lay = QVBoxLayout(w)
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(5)
@@ -2474,25 +2474,48 @@ class MainWindow(QMainWindow):
         sub.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
         lay.addWidget(sub)
 
-        # Real J.A.R.V.I.S. tools. 'cmd' entries are sent to the live agent via
-        # on_text_command (its real tool-calling); 'local' act instantly.
-        COMMANDS = [
-            ("AIR CONTROL",  "cmd",   "start air control"),
-            ("WHATSAPP",     "cmd",   "show my whatsapp chats"),
-            ("SEND MESSAGE", "form",  "wa"),
-            ("SEND EMAIL",   "form",  "email"),
-            ("SCREENSHOT",   "cmd",   "take a screenshot"),
-            ("READ SCREEN",  "cmd",   "what is on my screen right now"),
-            ("WEB SEARCH",   "cmd",   "search the web"),
-            ("WEATHER",      "cmd",   "what's the weather today"),
-            ("PRAYER TIMES", "cmd",   "what are today's prayer times"),
-            ("OPEN APP",     "cmd",   "open an app"),
-            ("YOUTUBE",      "cmd",   "play a song on youtube"),
-            ("BROWSER",      "cmd",   "open the browser"),
-            ("REMINDER",     "cmd",   "set a reminder"),
-            ("CALL ME",      "cmd",   "call me on the phone"),
-            ("DIAGNOSTICS",  "local", "diag"),
-            ("SILENT MODE",  "local", "silent"),
+        # Real J.A.R.V.I.S. tools, grouped by category. 'cmd' entries are sent to
+        # the live agent via on_text_command (its real tool-calling); 'form' pops a
+        # small parameter form first; 'local' act instantly in the UI.
+        CMD_GROUPS = [
+            ("CONTROL", [
+                ("AIR CONTROL",   "cmd",  "start air control"),
+                ("SCREENSHOT",    "cmd",  "take a screenshot"),
+                ("READ SCREEN",   "cmd",  "what is on my screen right now"),
+                ("OPEN APP",      "cmd",  "open an app"),
+                ("BROWSER",       "cmd",  "open the browser"),
+                ("SYS SETTINGS",  "cmd",  "change a system setting"),
+            ]),
+            ("MESSAGING & CALLS", [
+                ("WHATSAPP",      "cmd",  "show my whatsapp chats"),
+                ("SEND MESSAGE",  "form", "wa"),
+                ("SEND EMAIL",    "form", "email"),
+                ("CALL ME",       "cmd",  "call me on the phone"),
+            ]),
+            ("KNOWLEDGE & WEB", [
+                ("WEB SEARCH",    "cmd",  "search the web"),
+                ("WEATHER",       "cmd",  "what's the weather today"),
+                ("PRAYER TIMES",  "cmd",  "what are today's prayer times"),
+                ("READ DOCUMENT", "cmd",  "read a document for me"),
+                ("EXPLAIN FILE",  "cmd",  "explain a file for me"),
+                ("FLIGHT FINDER", "cmd",  "find me a flight"),
+            ]),
+            ("MEDIA", [
+                ("YOUTUBE",       "cmd",  "play a song on youtube"),
+                ("MEDIA HISTORY", "cmd",  "show my media history"),
+                ("LOCAL MEDIA",   "cmd",  "play my local media"),
+            ]),
+            ("DEV & TASKS", [
+                ("CODE HELPER",    "cmd", "help me with some code"),
+                ("DEV AGENT",      "cmd", "start the dev agent"),
+                ("AGENT TASK",     "cmd", "queue a background agent task"),
+                ("INTERVIEW",      "cmd", "help me prepare for an interview"),
+                ("REMINDER",       "cmd", "set a reminder"),
+            ]),
+            ("SYSTEM", [
+                ("DIAGNOSTICS",   "local", "diag"),
+                ("SILENT MODE",   "local", "silent"),
+            ]),
         ]
         cmd_style = (
             f"QPushButton {{ text-align: left; padding: 3px 7px; color: {C.TEXT};"
@@ -2505,14 +2528,24 @@ class MainWindow(QMainWindow):
         cmds = QWidget(); cmds.setStyleSheet("background: transparent;")
         cgl = QGridLayout(cmds); cgl.setContentsMargins(0, 2, 6, 2)
         cgl.setHorizontalSpacing(6); cgl.setVerticalSpacing(5)
-        for i, (label, kind, payload) in enumerate(COMMANDS):
-            b = QPushButton("▶ " + label)
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setFixedHeight(26)
-            b.setStyleSheet(cmd_style)
-            b.clicked.connect(lambda _=False, k=kind, pl=payload: self._run_command(k, pl))
-            cgl.addWidget(b, i // 2, i % 2)
-        lay.addWidget(cmds)   # all commands visible at once (no scroll)
+        row = 0
+        for cat, items in CMD_GROUPS:
+            hdr = QLabel(cat)
+            hdr.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+            hdr.setStyleSheet(
+                f"color: {C.PRI_DIM}; background: transparent; padding: 5px 0 1px 1px;"
+                f" letter-spacing: 1px;")
+            cgl.addWidget(hdr, row, 0, 1, 2)
+            row += 1
+            for j, (label, kind, payload) in enumerate(items):
+                b = QPushButton("▶ " + label)
+                b.setCursor(Qt.CursorShape.PointingHandCursor)
+                b.setFixedHeight(26)
+                b.setStyleSheet(cmd_style)
+                b.clicked.connect(lambda _=False, k=kind, pl=payload: self._run_command(k, pl))
+                cgl.addWidget(b, row + j // 2, j % 2)
+            row += (len(items) + 1) // 2
+        lay.addWidget(cmds)   # all commands visible at once (grouped, no scroll)
 
         # NOW PLAYING card — big artwork, scrolling title, seek bar, transport
         _sec("NOW PLAYING")
@@ -2605,7 +2638,23 @@ class MainWindow(QMainWindow):
             f"border-top: 1px solid {C.BORDER}; padding-top: 6px;")
         lay.addWidget(foot)
 
-        return w
+        scroll = QScrollArea()
+        scroll.setWidget(w)
+        scroll.setWidgetResizable(True)
+        scroll.setFixedWidth(_LEFT_W)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        scroll.setStyleSheet(f"""
+            QScrollArea {{ background: {C.DARK}; border: none;
+                           border-right: 1px solid {C.BORDER}; }}
+            QScrollBar:vertical {{ background: {C.DARK}; width: 7px; margin: 0; }}
+            QScrollBar::handle:vertical {{ background: {C.BORDER_B}; border-radius: 3px; min-height: 30px; }}
+            QScrollBar::handle:vertical:hover {{ background: {C.PRI_DIM}; }}
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
+        """)
+        return scroll
 
     def _apply_badge(self, which: str, text: str, color: str):
         lbl = {"core":   getattr(self, "_badge_core", None),
