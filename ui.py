@@ -36,6 +36,18 @@ try:
 except Exception:
     _HAS_WEBENGINE = False
 
+# Optional: system-wide hotkey to summon Jarvis without the wake word.
+# Needs `pynput` + (on macOS) Accessibility permission for the terminal/app.
+try:
+    from pynput import keyboard as _pynput_kb
+    _HAS_PYNPUT = True
+except Exception:
+    _pynput_kb = None
+    _HAS_PYNPUT = False
+
+# Default summon hotkey: Control+Option+J (⌃⌥J) on macOS.
+HOTKEY_COMBO = "<ctrl>+<alt>+j"
+
 def _base_dir() -> Path:
     if getattr(sys, "frozen", False):
         return Path(sys.executable).parent
@@ -1895,6 +1907,7 @@ class MainWindow(QMainWindow):
     _iv_sig     = pyqtSignal(str, str)       # interview feed: kind, text
     _region_sig = pyqtSignal()               # show region selector (cb in _region_cb)
     _tool_sig   = pyqtSignal(str, bool, str) # tool name, ok?, detail — per-tool result
+    _hotkey_sig = pyqtSignal()               # global summon hotkey pressed
 
     def __init__(self, face_path: str):
         super().__init__()
@@ -1954,8 +1967,10 @@ class MainWindow(QMainWindow):
         self._update_metrics()
 
         self._last_cmd = ""                       # last command, for ↻ retry
+        self.on_hotkey = None                     # set by main.py → _wake_up
         self._log_sig.connect(self._on_log)
         self._tool_sig.connect(self._on_tool)
+        self._hotkey_sig.connect(self._on_hotkey)
         self._state_sig.connect(self._apply_state)
         self._badge_sig.connect(self._apply_badge)
         self._offer_sig.connect(self._show_offer)
@@ -1984,6 +1999,51 @@ class MainWindow(QMainWindow):
         sc_mute.activated.connect(self._toggle_mute)
         sc_full = QShortcut(QKeySequence("F11"), self)
         sc_full.activated.connect(self._toggle_fullscreen)
+
+        self._hk_listener = None
+        self._start_hotkey()
+
+    def _start_hotkey(self):
+        """Register the system-wide summon hotkey (⌃⌥J) via pynput, if available.
+
+        Fails soft: if pynput is missing or macOS Accessibility permission is not
+        granted, the app still works — only the global hotkey is unavailable."""
+        if not _HAS_PYNPUT:
+            print("[Hotkey] pynput not installed — global summon hotkey disabled "
+                  "(pip install pynput).")
+            return
+        try:
+            self._hk_listener = _pynput_kb.GlobalHotKeys(
+                {HOTKEY_COMBO: self._hotkey_sig.emit})
+            self._hk_listener.daemon = True
+            self._hk_listener.start()
+            print(f"[Hotkey] 🔑 summon hotkey active: {HOTKEY_COMBO} (⌃⌥J)")
+        except Exception as e:
+            self._hk_listener = None
+            print(f"[Hotkey] global hotkey unavailable ({e}). On macOS, grant "
+                  "Accessibility permission to the terminal/app.")
+
+    def _on_hotkey(self):
+        """Summon Jarvis: raise + focus the window and the command input, then
+        trigger the wake path (on_hotkey) so it starts listening — no wake word."""
+        try:
+            self.showNormal()
+            self.raise_()
+            self.activateWindow()
+            self._input.setFocus()
+        except Exception:
+            pass
+        self._log.append_log("SYS: Summoned (⌃⌥J) — at your service.")
+        if callable(self.on_hotkey):
+            threading.Thread(target=self.on_hotkey, daemon=True).start()
+
+    def closeEvent(self, event):
+        try:
+            if self._hk_listener is not None:
+                self._hk_listener.stop()
+        except Exception:
+            pass
+        super().closeEvent(event)
 
     def _picker_control(self, what: str, delta: int):
         if   what == "move":   self._picker.move_sel(delta)
@@ -3115,6 +3175,15 @@ class JarvisUI:
     @on_text_command.setter
     def on_text_command(self, cb):
         self._win.on_text_command = cb
+
+    @property
+    def on_hotkey(self):
+        return self._win.on_hotkey
+
+    @on_hotkey.setter
+    def on_hotkey(self, cb):
+        """Callback fired when the global summon hotkey (⌃⌥J) is pressed."""
+        self._win.on_hotkey = cb
 
     def set_state(self, state: str):
         self._win._state_sig.emit(state)

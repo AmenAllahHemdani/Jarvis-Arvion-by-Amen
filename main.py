@@ -925,6 +925,11 @@ class JarvisLive:
         self._echo_checked_at  = 0.0
         self._speech_tail_until = 0.0
         self.ui.on_text_command = self._on_text_command
+        # Global summon hotkey (⌃⌥J): wake Jarvis to listen without the wake word.
+        try:
+            self.ui.on_hotkey = self._wake_up
+        except Exception:
+            pass
 
         # Wake-word standby: when enabled, mic audio is analysed on-device
         # and nothing streams to Gemini until "hey Jarvis" is heard.
