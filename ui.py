@@ -58,12 +58,11 @@ CONFIG_DIR = BASE_DIR / "config"
 API_FILE   = CONFIG_DIR / "api_keys.json"
 HISTORY_FILE = CONFIG_DIR / "ui_history.json"   # persisted conversation + activity log
 
-_DEFAULT_W, _DEFAULT_H = 1200, 940
-# Smaller minimums + narrower side panels so the whole 3-column UI fits in a
-# compact window without a horizontal scroll (min content ≈ 224+160+300 = 684).
-_MIN_W,     _MIN_H     = 720, 520
-_LEFT_W  = 224
-_RIGHT_W = 300
+# Single-screen TACTICAL HUD: everything fits at 1280x800 with zero scrolling.
+_DEFAULT_W, _DEFAULT_H = 1280, 800
+_MIN_W,     _MIN_H     = 1200, 760
+_LEFT_W  = 396
+_RIGHT_W = 400
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
 
@@ -890,8 +889,8 @@ class RingGauge(QWidget):
         self._sub   = sub
         self._value = 0.0       # 0–100
         self._text  = "--"
-        self.setMinimumWidth(96)
-        self.setFixedHeight(76)
+        self.setMinimumWidth(80)        # 4 gauges fit in a row in the left column
+        self.setFixedHeight(74)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
     def set_value(self, pct: float, text: str):
@@ -1912,6 +1911,109 @@ class ReactorView(QWidget):
         self._push("setLevel", self._level)
 
 
+class SystemVisualizer(QWidget):
+    """SYSTEM VISUALIZER / REAL-TIME panel: a spectral sine wave, a live audio
+    bar meter (driven by the mic level), and a 3D wireframe radar cone — all
+    animated. Purely decorative telemetry, in the Stark-HUD cyan palette."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumHeight(150)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self._t     = 0
+        self.level  = 0.0
+        self._lvl   = 0.0
+        self._bars  = [0.0] * 32
+        self._tmr = QTimer(self)
+        self._tmr.timeout.connect(self._step)
+        self._tmr.start(50)
+
+    def set_level(self, v: float):
+        self.level = max(0.0, min(1.0, float(v)))
+
+    def _step(self):
+        self._t += 1
+        self._lvl += (self.level - self._lvl) * 0.3
+        # scroll the audio bars, injecting the live level + a little shimmer
+        self._bars.pop(0)
+        base = 0.12 + self._lvl * 0.85
+        self._bars.append(max(0.02, min(1.0,
+            base * (0.6 + 0.4 * abs(math.sin(self._t * 0.5))) + random.uniform(-0.05, 0.05))))
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        W, H = self.width(), self.height()
+        p.fillRect(self.rect(), qcol(C.PANEL))
+
+        # two stacked graphs on the left, radar cone on the right
+        gap   = 8
+        left_w = int(W * 0.56)
+        gx, gy, gw = 6, 6, left_w - 12
+        row_h = (H - 12 - gap) / 2
+
+        # ── 1. spectral sine wave (top-left) ──
+        r1 = QRectF(gx, gy, gw, row_h)
+        p.setPen(QPen(qcol(C.BORDER), 1)); p.setBrush(QBrush(qcol(C.BG)))
+        p.drawRoundedRect(r1, 3, 3)
+        p.setClipRect(r1)
+        cyc = r1.center().y()
+        for layer, (amp, spd, a) in enumerate(
+                [(0.42, 0.11, 70), (0.30, 0.17, 150), (0.20, 0.25, 230)]):
+            p.setPen(QPen(qcol(C.PRI, a), 1.4 if layer == 2 else 1))
+            path_prev = None
+            steps = int(gw)
+            for i in range(steps + 1):
+                x = r1.left() + i
+                ph = i * 0.05 + self._t * spd
+                y = cyc - math.sin(ph) * (row_h * amp) * (0.5 + 0.9 * self._lvl) \
+                        - math.sin(ph * 0.4) * row_h * amp * 0.3
+                if path_prev is not None:
+                    p.drawLine(QPointF(path_prev[0], path_prev[1]), QPointF(x, y))
+                path_prev = (x, y)
+        p.setClipping(False)
+
+        # ── 2. audio bar meter (bottom-left) ──
+        r2 = QRectF(gx, gy + row_h + gap, gw, row_h)
+        p.setPen(QPen(qcol(C.BORDER), 1)); p.setBrush(QBrush(qcol(C.BG)))
+        p.drawRoundedRect(r2, 3, 3)
+        n = len(self._bars)
+        bw = r2.width() / n
+        for i, v in enumerate(self._bars):
+            bh = v * (r2.height() - 6)
+            x = r2.left() + i * bw
+            col = qcol(C.PRI) if v > 0.55 else qcol(C.PRI_DIM)
+            p.fillRect(QRectF(x + 1, r2.bottom() - 3 - bh, bw - 2, bh), col)
+
+        # ── 3. 3D wireframe radar cone (right) ──
+        rx0 = left_w + gap
+        rw  = W - rx0 - 6
+        ccx = rx0 + rw / 2
+        p.setPen(QPen(qcol(C.PRI_DIM, 180), 1))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        rings = 5
+        top_y, bot_y = gy + 10, H - 14
+        for i in range(rings):
+            f = i / (rings - 1)
+            ry = top_y + (bot_y - top_y) * f
+            rr = (rw * 0.46) * (0.25 + 0.75 * f)
+            a = 90 + int(140 * f)
+            p.setPen(QPen(qcol(C.PRI, a), 1.3 if i == rings - 1 else 1))
+            p.drawEllipse(QRectF(ccx - rr, ry - rr * 0.18, rr * 2, rr * 0.36))
+        # cone edges + sweep dot
+        p.setPen(QPen(qcol(C.PRI_DIM, 120), 1))
+        topr = rw * 0.46 * 0.25
+        botr = rw * 0.46
+        p.drawLine(QPointF(ccx - topr, top_y), QPointF(ccx - botr, bot_y))
+        p.drawLine(QPointF(ccx + topr, top_y), QPointF(ccx + botr, bot_y))
+        sa = self._t * 0.08
+        sdx = ccx + math.cos(sa) * botr
+        sdy = bot_y + math.sin(sa) * botr * 0.18
+        p.setPen(Qt.PenStyle.NoPen); p.setBrush(QBrush(qcol(C.WHITE, 230)))
+        p.drawEllipse(QPointF(sdx, sdy), 2.4, 2.4)
+
+
 class MainWindow(QMainWindow):
     _log_sig    = pyqtSignal(str)
     _state_sig  = pyqtSignal(str)
@@ -1962,10 +2064,9 @@ class MainWindow(QMainWindow):
         self._left_panel = self._build_left_panel()
         body.addWidget(self._left_panel, stretch=0)
 
-        # GPU-rendered HTML reactor when available; else the QPainter HudCanvas.
-        self.hud = ReactorView(face_path) if _HAS_WEBENGINE else HudCanvas(face_path)
-        self.hud.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        body.addWidget(self.hud, stretch=5)
+        # center column: CORE TELEMETRY (reactor) + SYSTEM VISUALIZER
+        self._center_panel = self._build_center_panel(face_path)
+        body.addWidget(self._center_panel, stretch=1)
 
         self._right_panel = self._build_right_panel()
         body.addWidget(self._right_panel, stretch=0)
@@ -2465,7 +2566,7 @@ class MainWindow(QMainWindow):
 
     def _build_header(self) -> QWidget:
         w = QWidget()
-        w.setFixedHeight(54)
+        w.setFixedHeight(62)
         w.setStyleSheet(f"background: {C.DARK}; border-bottom: 1px solid {C.BORDER_B};")
         lay = QHBoxLayout(w)
         lay.setContentsMargins(16, 0, 16, 0)
@@ -2476,29 +2577,29 @@ class MainWindow(QMainWindow):
             l.setStyleSheet(f"color: {color}; background: transparent;")
             return l
 
-        left = QHBoxLayout(); left.setSpacing(8)
-        brand = _badge("⬡ ARVION", C.PRI)
-        brand.setFont(QFont("Courier New", 11, QFont.Weight.Bold))
+        left = QVBoxLayout(); left.setSpacing(3)
+        brand = _badge("[ ARVION ]", C.PRI)
+        brand.setFont(QFont("Courier New", 15, QFont.Weight.Bold))
         left.addWidget(brand)
-        pill = QLabel("SYSTEM: ONLINE")
+        pill = QLabel("● SYSTEM: ONLINE")
         pill.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
         pill.setStyleSheet(
             f"color: {C.GREEN}; background: {C.PANEL2};"
             f" border: 1px solid {C.GREEN_D}; border-radius: 9px; padding: 2px 8px;")
-        left.addWidget(pill)
+        left.addWidget(pill, alignment=Qt.AlignmentFlag.AlignLeft)
         lay.addLayout(left)
         lay.addStretch()
 
         mid = QVBoxLayout(); mid.setSpacing(1)
-        title = QLabel("J.A.R.V.I.S")
+        title = QLabel("J . A . R . V . I . S")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title.setFont(QFont("Courier New", 17, QFont.Weight.Bold))
+        title.setFont(QFont("Courier New", 20, QFont.Weight.Bold))
         title.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         mid.addWidget(title)
-        sub = QLabel("JUST A RATHER VERY INTELLIGENT SYSTEM  //  ARVION AI CORE v4.2")
+        sub = QLabel("//  TACTICAL EXECUTIVE OVERVIEW")
         sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        sub.setFont(QFont("Courier New", 7))
-        sub.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent;")
+        sub.setFont(QFont("Courier New", 8))
+        sub.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent; letter-spacing: 2px;")
         mid.addWidget(sub)
         lay.addLayout(mid)
         lay.addStretch()
@@ -2526,314 +2627,334 @@ class MainWindow(QMainWindow):
         self._clock_lbl.setText(time.strftime("%H:%M:%S"))
         self._date_lbl.setText(time.strftime("%a %d %b %Y"))
 
+    def _panel(self, title: str, accent: str | None = None):
+        """A framed HUD panel with a titled header bar. Returns (frame, body_layout)."""
+        accent = accent or C.PRI
+        frame = QFrame()
+        frame.setStyleSheet(
+            f"QFrame {{ background: {C.PANEL}; border: 1px solid {C.BORDER_A};"
+            f" border-radius: 6px; }}")
+        outer = QVBoxLayout(frame); outer.setContentsMargins(1, 1, 1, 1); outer.setSpacing(0)
+        hdr = QLabel(title)
+        hdr.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        hdr.setStyleSheet(
+            f"color: {accent}; background: {C.PANEL2}; border: none;"
+            f" border-top-left-radius: 6px; border-top-right-radius: 6px;"
+            f" border-bottom: 1px solid {C.BORDER}; padding: 5px 9px; letter-spacing: 1px;")
+        outer.addWidget(hdr)
+        inner = QWidget(); inner.setStyleSheet("background: transparent; border: none;")
+        bl = QVBoxLayout(inner); bl.setContentsMargins(9, 8, 9, 8); bl.setSpacing(6)
+        outer.addWidget(inner, 1)
+        return frame, bl
+
     def _build_left_panel(self) -> QWidget:
-        # Inner content widget; wrapped in a scroll area below so the expanded
-        # command palette never collides with NOW PLAYING on short windows.
         w = QWidget()
-        w.setStyleSheet(f"background: {C.DARK};")
+        w.setFixedWidth(_LEFT_W)
+        w.setStyleSheet(f"background: {C.DARK}; border-right: 1px solid {C.BORDER};")
         lay = QVBoxLayout(w)
         lay.setContentsMargins(8, 8, 8, 8)
-        lay.setSpacing(5)
+        lay.setSpacing(8)
 
-        # --- JARVIS OS // ARVION AI pill ---
-        pill = QLabel("⊚   JARVIS OS // ARVION AI")
-        pill.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
-        pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        pill.setStyleSheet(
-            f"color: {C.PRI}; background: {C.PANEL2}; border: 1px solid {C.BORDER_B};"
-            f"border-radius: 12px; padding: 6px;")
-        lay.addWidget(pill)
-
-        # section header helper (title + dots + hairline rule)
-        def _sec(title):
-            row = QWidget(); row.setStyleSheet("background: transparent;")
-            rl = QHBoxLayout(row); rl.setContentsMargins(0, 4, 0, 2); rl.setSpacing(6)
-            t = QLabel("◆  " + title)
-            t.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
-            t.setStyleSheet(f"color: {C.PRI}; background: transparent;")
-            rl.addWidget(t); rl.addStretch()
-            dots = QLabel("•  •  •")
-            dots.setFont(QFont("Courier New", 8))
-            dots.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent;")
-            rl.addWidget(dots)
-            lay.addWidget(row)
-            rule = QFrame(); rule.setFixedHeight(1)
-            rule.setStyleSheet(f"background: {C.BORDER}; border: none;")
-            lay.addWidget(rule)
-
-        _sec("SYS MONITOR")
-
-        # metric dials — framed cards, 2x2
+        # ── SYS MONITOR — 4 gauges in a row + NET + meta strip ──
+        smp, sb = self._panel("SYS MONITOR"); sb.setSpacing(6)
         self._bar_cpu = RingGauge("CPU", C.PRI,  "CPU LOAD")
         self._bar_mem = RingGauge("MEM", C.ACC,  "MEM LOAD")
         self._bar_gpu = RingGauge("GPU", C.PRI,  "GPU LOAD")
         self._bar_tmp = RingGauge("TMP", C.ACC2, "SYS TEMP")
-        gg = QGridLayout()
-        gg.setContentsMargins(0, 2, 0, 2)
-        gg.setHorizontalSpacing(6); gg.setVerticalSpacing(6)
-        gg.addWidget(self._bar_cpu, 0, 0); gg.addWidget(self._bar_mem, 0, 1)
-        gg.addWidget(self._bar_gpu, 1, 0); gg.addWidget(self._bar_tmp, 1, 1)
-        gw = QWidget(); gw.setStyleSheet("background: transparent;"); gw.setLayout(gg)
-        lay.addWidget(gw)
-
-        # NET sparkline meter
+        grow = QHBoxLayout(); grow.setSpacing(5)
+        for g in (self._bar_cpu, self._bar_mem, self._bar_gpu, self._bar_tmp):
+            grow.addWidget(g)
+        sb.addLayout(grow)
         self._net = NetMeter()
-        lay.addWidget(self._net)
-
-        # info panel
-        info = QWidget()
-        info.setStyleSheet(
-            f"background: {C.PANEL2}; border: 1px solid {C.BORDER_A}; border-radius: 6px;")
-        il = QVBoxLayout(info); il.setContentsMargins(10, 8, 10, 8); il.setSpacing(5)
+        sb.addWidget(self._net)
+        meta = QHBoxLayout(); meta.setSpacing(6)
         self._uptime_lbl = QLabel("UPTIME   --:--:--")
-        self._uptime_lbl.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        self._uptime_lbl.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
         self._uptime_lbl.setStyleSheet(f"color: {C.GREEN}; background: transparent; border: none;")
-        il.addWidget(self._uptime_lbl)
         self._proc_lbl = QLabel("PROCESSES   --")
-        self._proc_lbl.setFont(QFont("Courier New", 8))
+        self._proc_lbl.setFont(QFont("Courier New", 7))
         self._proc_lbl.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent; border: none;")
-        il.addWidget(self._proc_lbl)
-        osn = {"Windows": "Windows", "Darwin": "macOS", "Linux": "Linux"}.get(_OS, _OS)
-        osl = QLabel(f"OS  {osn} // ARVION AI")
-        osl.setFont(QFont("Courier New", 8))
+        osn = {"Windows": "WINDOWS", "Darwin": "DARWIN", "Linux": "LINUX"}.get(_OS, _OS.upper())
+        osl = QLabel(f"OS: {osn}")
+        osl.setFont(QFont("Courier New", 7))
         osl.setStyleSheet(f"color: {C.ACC2}; background: transparent; border: none;")
-        il.addWidget(osl)
-        lay.addWidget(info)
+        for sep_txt, wdg in (("", self._uptime_lbl), ("|", None), ("", self._proc_lbl),
+                             ("|", None), ("", osl)):
+            if wdg is None:
+                s = QLabel("|"); s.setFont(QFont("Courier New", 7))
+                s.setStyleSheet(f"color: {C.BORDER_B}; background: transparent; border: none;")
+                meta.addWidget(s)
+            else:
+                meta.addWidget(wdg)
+        meta.addStretch()
+        sb.addLayout(meta)
+        lay.addWidget(smp)
 
-        _sec("BUILT-IN COMMANDS")
-        sub = QLabel("EXECUTABLE TOOLS — CLICK TO RUN")
-        sub.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
-        sub.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
-        lay.addWidget(sub)
+        # ── BUILT-IN COMMANDS — category tabs + a 3-col grid of ALL tools ──
+        cmdp, cbody = self._panel("BUILT-IN COMMANDS"); cbody.setSpacing(6)
 
-        # Real J.A.R.V.I.S. tools, grouped by category. 'cmd' entries are sent to
-        # the live agent via on_text_command (its real tool-calling); 'form' pops a
-        # small parameter form first; 'local' act instantly in the UI.
+        # (tab-short, category-key, [(icon, short label, kind, payload), …])
         CMD_GROUPS = [
-            ("CONTROL", [
-                ("AIR CONTROL",   "cmd",  "start air control"),
-                ("SCREENSHOT",    "cmd",  "take a screenshot"),
-                ("READ SCREEN",   "cmd",  "what is on my screen right now"),
-                ("OPEN APP",      "cmd",  "open an app"),
-                ("BROWSER",       "cmd",  "open the browser"),
-                ("SYS SETTINGS",  "cmd",  "change a system setting"),
+            ("CTRL", "CONTROL", [
+                ("✈", "Air Ctrl",  "cmd",  "start air control"),
+                ("▣", "Scrnshot",  "cmd",  "take a screenshot"),
+                ("◉", "Read Scrn", "cmd",  "what is on my screen right now"),
+                ("▤", "Open App",  "cmd",  "open an app"),
+                ("◍", "Browser",   "cmd",  "open the browser"),
+                ("⚙", "Sys Set",   "cmd",  "change a system setting"),
             ]),
-            ("MESSAGING & CALLS", [
-                ("WHATSAPP",      "cmd",  "show my whatsapp chats"),
-                ("SEND MESSAGE",  "form", "wa"),
-                ("SEND EMAIL",    "form", "email"),
-                ("CALL ME",       "cmd",  "call me on the phone"),
+            ("MSG", "MESSAGING & CALLS", [
+                ("✆", "WhatsApp",  "cmd",  "show my whatsapp chats"),
+                ("✉", "Send Msg",  "form", "wa"),
+                ("@", "Send Email","form", "email"),
+                ("☎", "Call Me",   "cmd",  "call me on the phone"),
             ]),
-            ("KNOWLEDGE & WEB", [
-                ("WEB SEARCH",    "cmd",  "search the web"),
-                ("WEATHER",       "cmd",  "what's the weather today"),
-                ("PRAYER TIMES",  "cmd",  "what are today's prayer times"),
-                ("READ DOCUMENT", "cmd",  "read a document for me"),
-                ("EXPLAIN FILE",  "cmd",  "explain a file for me"),
-                ("FLIGHT FINDER", "cmd",  "find me a flight"),
+            ("WEB", "KNOWLEDGE & WEB", [
+                ("⌕", "Web Search","cmd",  "search the web"),
+                ("☁", "Weather",   "cmd",  "what's the weather today"),
+                ("☾", "Prayer",    "cmd",  "what are today's prayer times"),
+                ("▦", "Read Doc",  "cmd",  "read a document for me"),
+                ("✧", "Explain",   "cmd",  "explain a file for me"),
+                ("➤", "Flights",   "cmd",  "find me a flight"),
             ]),
-            ("MEDIA", [
-                ("YOUTUBE",       "cmd",  "play a song on youtube"),
-                ("MEDIA HISTORY", "cmd",  "show my media history"),
-                ("LOCAL MEDIA",   "cmd",  "play my local media"),
+            ("MEDIA", "MEDIA", [
+                ("▶", "YouTube",   "cmd",  "play a song on youtube"),
+                ("≣", "Media Hist","cmd",  "show my media history"),
+                ("♪", "Local Med", "cmd",  "play my local media"),
             ]),
-            ("DEV & TASKS", [
-                ("CODE HELPER",    "cmd", "help me with some code"),
-                ("DEV AGENT",      "cmd", "start the dev agent"),
-                ("AGENT TASK",     "cmd", "queue a background agent task"),
-                ("INTERVIEW",      "cmd", "help me prepare for an interview"),
-                ("REMINDER",       "cmd", "set a reminder"),
+            ("DEV", "DEV & TASKS", [
+                ("⌨", "Code",      "cmd",  "help me with some code"),
+                ("⚇", "Dev Agent", "cmd",  "start the dev agent"),
+                ("▥", "Agent Task","cmd",  "queue a background agent task"),
+                ("◈", "Interview", "cmd",  "help me prepare for an interview"),
+                ("⏰", "Reminder",  "cmd",  "set a reminder"),
             ]),
-            ("SYSTEM", [
-                ("DIAGNOSTICS",   "local", "diag"),
-                ("SILENT MODE",   "local", "silent"),
+            ("SYS", "SYSTEM", [
+                ("✚", "Diag",      "local", "diag"),
+                ("☾", "Silent",    "local", "silent"),
             ]),
         ]
         cmd_style = (
-            f"QPushButton {{ text-align: left; padding: 3px 7px; color: {C.TEXT};"
-            f" border: 1px solid {C.BORDER}; border-left: 3px solid {C.GREEN_D};"
-            f" border-radius: 5px; font: bold 8pt 'Courier New'; background: {C.PANEL2}; }}"
-            f"QPushButton:hover {{ border: 1px solid {C.PRI}; border-left: 3px solid {C.PRI};"
+            f"QPushButton {{ text-align: left; padding: 2px 5px; color: {C.TEXT};"
+            f" border: 1px solid {C.BORDER}; border-radius: 4px;"
+            f" font: bold 7pt 'Courier New'; background: {C.PANEL2}; }}"
+            f"QPushButton:hover {{ border: 1px solid {C.PRI};"
             f" color: {C.WHITE}; background: {C.PRI_GHO}; }}"
             f"QPushButton:pressed {{ background: {C.PRI}; color: {C.BG}; }}"
         )
-        cmds = QWidget(); cmds.setStyleSheet("background: transparent;")
-        cgl = QGridLayout(cmds); cgl.setContentsMargins(0, 2, 6, 2)
-        cgl.setHorizontalSpacing(6); cgl.setVerticalSpacing(5)
-        row = 0
-        for cat, items in CMD_GROUPS:
-            hdr = QLabel(cat)
-            hdr.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
-            hdr.setStyleSheet(
-                f"color: {C.PRI_DIM}; background: transparent; padding: 5px 0 1px 1px;"
-                f" letter-spacing: 1px;")
-            cgl.addWidget(hdr, row, 0, 1, 2)
-            row += 1
-            for j, (label, kind, payload) in enumerate(items):
-                b = QPushButton("▶ " + label)
+
+        # category filter tabs
+        self._cmd_tabs   = {}
+        self._cmd_filter = None
+        tabrow = QHBoxLayout(); tabrow.setSpacing(3)
+        for short, catkey, _items in CMD_GROUPS:
+            chip = QPushButton(short)
+            chip.setCursor(Qt.CursorShape.PointingHandCursor)
+            chip.setFixedHeight(20)
+            chip.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+            chip.clicked.connect(lambda _=False, ck=catkey: self._filter_cmds(ck))
+            self._cmd_tabs[catkey] = chip
+            tabrow.addWidget(chip)
+        tabrow.addStretch()
+        cbody.addLayout(tabrow)
+
+        # 3-column grid holding every tool button
+        gridw = QWidget(); gridw.setStyleSheet("background: transparent;")
+        self._cmd_grid = QGridLayout(gridw)
+        self._cmd_grid.setContentsMargins(0, 2, 0, 0)
+        self._cmd_grid.setHorizontalSpacing(5); self._cmd_grid.setVerticalSpacing(4)
+        self._cmd_items = []
+        for short, catkey, items in CMD_GROUPS:
+            for icon, label, kind, payload in items:
+                b = QPushButton(f" {icon}  {label}")
                 b.setCursor(Qt.CursorShape.PointingHandCursor)
-                b.setFixedHeight(26)
+                b.setFixedHeight(24)
                 b.setStyleSheet(cmd_style)
                 b.clicked.connect(lambda _=False, k=kind, pl=payload: self._run_command(k, pl))
-                cgl.addWidget(b, row + j // 2, j % 2)
-            row += (len(items) + 1) // 2
-        lay.addWidget(cmds)   # all commands visible at once (grouped, no scroll)
+                self._cmd_items.append((b, catkey))
+        self._relayout_cmds(None)          # all visible by default (no scroll)
+        cbody.addWidget(gridw)
+        self._update_cmd_tabs()
+        lay.addWidget(cmdp)
 
-        # NOW PLAYING card — big artwork, scrolling title, seek bar, transport
-        _sec("NOW PLAYING")
-        self._media_panel = QWidget()
-        self._media_panel.setStyleSheet(
-            f"background: {C.PANEL2}; border: 1px solid {C.BORDER_A}; border-radius: 6px;")
-        mpl = QVBoxLayout(self._media_panel)
-        mpl.setContentsMargins(8, 8, 8, 8); mpl.setSpacing(6)
+        # ── NOW PLAYING (compact: art + title + volume + transport) ──
+        npp, npb = self._panel("NOW PLAYING")
+        npb.setContentsMargins(9, 7, 9, 7); npb.setSpacing(5)
+        self._media_panel = npp     # _update_metrics shows/hides the whole panel
 
-        srcrow = QLabel("▶  YouTube")
-        srcrow.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
-        srcrow.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent; border: none;")
-        mpl.addWidget(srcrow)
-
+        toprow = QHBoxLayout(); toprow.setSpacing(8)
         self._media_art = QLabel("♪")
-        self._media_art.setFixedHeight(70)
+        self._media_art.setFixedSize(42, 42)
         self._media_art.setScaledContents(True)
         self._media_art.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._media_art.setStyleSheet(
             f"background: {C.PRI_GHO}; color: {C.PRI}; border: 1px solid {C.BORDER_B};"
-            f"border-radius: 5px; font-size: 30px;")
-        mpl.addWidget(self._media_art)
-
+            f" border-radius: 4px; font-size: 20px;")
+        toprow.addWidget(self._media_art)
+        meta_v = QVBoxLayout(); meta_v.setSpacing(2)
         self._media_title = MarqueeLabel(color=C.WHITE, pt=9, bold=True)
-        mpl.addWidget(self._media_title)
+        meta_v.addWidget(self._media_title)
         self._media_artist = QLabel("")
         self._media_artist.setFont(QFont("Courier New", 7))
         self._media_artist.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; border: none;")
-        mpl.addWidget(self._media_artist)
+        meta_v.addWidget(self._media_artist)
+        toprow.addLayout(meta_v, 1)
+        npb.addLayout(toprow)
 
+        ctrlrow = QHBoxLayout(); ctrlrow.setSpacing(6)
         self._media_vol = VolumeSlider(on_change=self._set_volume)
         self._media_vol.set_frac(self._current_volume())
-        mpl.addWidget(self._media_vol)
-
-        btn_row = QHBoxLayout(); btn_row.setSpacing(6)
+        ctrlrow.addWidget(self._media_vol, 1)
 
         def _media_btn(txt, slot, hi=False):
             b = QPushButton(txt)
-            b.setFixedHeight(32)
+            b.setFixedSize(30, 26)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setFont(QFont("Courier New", 12, QFont.Weight.Bold))
+            b.setFont(QFont("Courier New", 10, QFont.Weight.Bold))
             if hi:
                 b.setStyleSheet(
                     f"QPushButton {{ background: {C.PRI_GHO}; color: {C.PRI};"
-                    f" border: 1px solid {C.PRI}; border-radius: 6px; }}"
+                    f" border: 1px solid {C.PRI}; border-radius: 5px; }}"
                     f"QPushButton:hover {{ background: {C.PRI}; color: {C.BG}; }}")
             else:
                 b.setStyleSheet(
                     f"QPushButton {{ background: {C.PANEL2}; color: {C.TEXT};"
-                    f" border: 1px solid {C.BORDER_B}; border-radius: 6px; }}"
+                    f" border: 1px solid {C.BORDER_B}; border-radius: 5px; }}"
                     f"QPushButton:hover {{ color: {C.PRI}; border: 1px solid {C.PRI}; }}")
             b.clicked.connect(slot)
-            btn_row.addWidget(b)
+            ctrlrow.addWidget(b)
             return b
 
         _media_btn("◂◂", self._media_prev)
         self._media_play_btn = _media_btn("▮▮", self._media_toggle, hi=True)
         _media_btn("▸▸", self._media_next)
-        mpl.addLayout(btn_row)
+        npb.addLayout(ctrlrow)
 
         self._media_panel.hide()
         lay.addWidget(self._media_panel)
 
         lay.addStretch()
+        return w
 
-        # live status badges (compact row) — updated via set_badge
-        def _badge(txt, col):
-            lbl = QLabel(txt)
-            lbl.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
-            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            lbl.setStyleSheet(
-                f"color: {col}; background: {C.PANEL2};"
-                f"border: 1px solid {C.BORDER_A}; border-radius: 4px; padding: 4px 2px;")
-            return lbl
+    # ── command-palette filter helpers ──
+    def _relayout_cmds(self, catfilter):
+        """Lay the (visible) tool buttons into the 3-col grid with no gaps."""
+        self._cmd_filter = catfilter
+        while self._cmd_grid.count():
+            it = self._cmd_grid.takeAt(0)
+            wdg = it.widget()
+            if wdg is not None:
+                wdg.hide()
+        i = 0
+        for btn, cat in self._cmd_items:
+            if catfilter is None or cat == catfilter:
+                self._cmd_grid.addWidget(btn, i // 3, i % 3)
+                btn.show(); i += 1
 
-        self._badge_core   = _badge("AI CORE\nACTIVE",   C.GREEN)
-        self._badge_bridge = _badge("SYSTEM\nLOCAL",     C.GREEN)
-        self._badge_model  = _badge("MODEL\n2.1-FLASH",  C.PRI)
-        brow = QHBoxLayout(); brow.setSpacing(5)
-        for b in (self._badge_core, self._badge_bridge, self._badge_model):
-            brow.addWidget(b)
-        bw = QWidget(); bw.setStyleSheet("background: transparent;"); bw.setLayout(brow)
-        lay.addWidget(bw)
+    def _filter_cmds(self, catkey):
+        # clicking the active category again clears the filter (show all)
+        self._relayout_cmds(None if self._cmd_filter == catkey else catkey)
+        self._update_cmd_tabs()
 
-        # footer status line
-        foot = QLabel("JARVIS OS v4.2 // TELEMETRY LINK\nSECURE SHELL // ONLINE")
-        foot.setFont(QFont("Courier New", 6))
-        foot.setStyleSheet(
-            f"color: {C.TEXT_DIM}; background: transparent;"
-            f"border-top: 1px solid {C.BORDER}; padding-top: 6px;")
-        lay.addWidget(foot)
-
-        scroll = QScrollArea()
-        scroll.setWidget(w)
-        scroll.setWidgetResizable(True)
-        scroll.setFixedWidth(_LEFT_W)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        scroll.setStyleSheet(f"""
-            QScrollArea {{ background: {C.DARK}; border: none;
-                           border-right: 1px solid {C.BORDER}; }}
-            QScrollBar:vertical {{ background: {C.DARK}; width: 7px; margin: 0; }}
-            QScrollBar::handle:vertical {{ background: {C.BORDER_B}; border-radius: 3px; min-height: 30px; }}
-            QScrollBar::handle:vertical:hover {{ background: {C.PRI_DIM}; }}
-            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
-            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
-        """)
-        return scroll
+    def _update_cmd_tabs(self):
+        for catkey, chip in self._cmd_tabs.items():
+            if self._cmd_filter == catkey:
+                chip.setStyleSheet(
+                    f"QPushButton {{ color: {C.BG}; background: {C.PRI};"
+                    f" border: 1px solid {C.PRI}; border-radius: 3px; padding: 0 7px; }}")
+            else:
+                chip.setStyleSheet(
+                    f"QPushButton {{ color: {C.TEXT_MED}; background: {C.PANEL2};"
+                    f" border: 1px solid {C.BORDER}; border-radius: 3px; padding: 0 7px; }}"
+                    f"QPushButton:hover {{ color: {C.PRI}; border: 1px solid {C.BORDER_B}; }}")
 
     def _apply_badge(self, which: str, text: str, color: str):
         lbl = {"core":   getattr(self, "_badge_core", None),
                "bridge": getattr(self, "_badge_bridge", None),
                "model":  getattr(self, "_badge_model", None)}.get(which)
         if lbl is not None:
-            lbl.setText(text)
+            lbl.setText("[ " + text.replace("\n", ": ") + " ]")   # single-line footer badge
             lbl.setStyleSheet(
-                f"color: {color}; background: {C.PANEL2};"
-                f"border: 1px solid {C.BORDER_A}; border-radius: 4px; padding: 4px 2px;"
+                f"color: {color}; background: transparent; border: none; padding: 0 2px;"
             )
+
+    def _build_center_panel(self, face_path: str) -> QWidget:
+        """Center column: CORE TELEMETRY (the reactor) + SYSTEM VISUALIZER."""
+        w = QWidget()
+        w.setStyleSheet(f"background: {C.BG};")
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(8, 8, 8, 8); lay.setSpacing(8)
+
+        # CORE TELEMETRY — the arc reactor (GPU HTML when available, else QPainter)
+        ctp, cb = self._panel("CORE TELEMETRY")
+        cb.setContentsMargins(6, 6, 6, 6); cb.setSpacing(4)
+        self.hud = ReactorView(face_path) if _HAS_WEBENGINE else HudCanvas(face_path)
+        self.hud.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        cb.addWidget(self.hud, 1)
+        status = QLabel("—  CORE STATUS: NOMINAL  —   //   FREQ: 4.88 GHz   //   OUTPUT: 100%")
+        status.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        status.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        status.setStyleSheet(f"color: {C.GREEN}; background: transparent; border: none;")
+        cb.addWidget(status)
+        lay.addWidget(ctp, 3)
+
+        # SYSTEM VISUALIZER — spectral wave + audio bars + radar cone
+        svp, sv = self._panel("SYSTEM VISUALIZER / REAL-TIME")
+        sv.setContentsMargins(6, 6, 6, 6); sv.setSpacing(4)
+        self._sysviz = SystemVisualizer()
+        sv.addWidget(self._sysviz, 1)
+        mrow = QHBoxLayout()
+        m1 = QLabel("SYS_A: 100%  |  SYS_B: OK  |  MOD_X: ACTV")
+        m1.setFont(QFont("Courier New", 7))
+        m1.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent; border: none;")
+        m2 = QLabel("STABLE · ENCRYPTED · QUANTUM SYNC")
+        m2.setFont(QFont("Courier New", 7))
+        m2.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent; border: none;")
+        mrow.addWidget(m1); mrow.addStretch(); mrow.addWidget(m2)
+        sv.addLayout(mrow)
+        lay.addWidget(svp, 2)
+        return w
+
     def _build_right_panel(self) -> QWidget:
+        from PyQt6.QtWidgets import QStackedWidget
         w = QWidget()
         w.setFixedWidth(_RIGHT_W)
         w.setStyleSheet(f"background: {C.DARK}; border-left: 1px solid {C.BORDER};")
         lay = QVBoxLayout(w)
         lay.setContentsMargins(8, 8, 8, 8)
-        lay.setSpacing(6)
+        lay.setSpacing(8)
 
-        def _sec(txt):
-            l = QLabel(f"▸ {txt}")
-            l.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
-            l.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
-            return l
-
-        alog_row = QHBoxLayout(); alog_row.setContentsMargins(0, 0, 0, 0); alog_row.setSpacing(6)
-        alog_row.addWidget(_sec("ACTIVITY LOG"))
-        alog_row.addStretch(1)
+        # ── TABBED CONSOLE: ACTIVITY LOG / CONVERSATION CHAT (+ ↻ RETRY LAST) ──
+        consp, cbody = self._panel("TABBED CONSOLE"); cbody.setSpacing(6)
+        tabbar = QHBoxLayout(); tabbar.setSpacing(5)
+        self._con_tab_log  = QPushButton("ACTIVITY LOG")
+        self._con_tab_chat = QPushButton("CONVERSATION / CHAT")
+        for b in (self._con_tab_log, self._con_tab_chat):
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFixedHeight(22)
+            b.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        self._con_tab_log.clicked.connect(lambda: self._show_console("log"))
+        self._con_tab_chat.clicked.connect(lambda: self._show_console("chat"))
+        tabbar.addWidget(self._con_tab_log)
+        tabbar.addWidget(self._con_tab_chat)
+        tabbar.addStretch()
         self._retry_btn = QPushButton("↻ RETRY LAST")
         self._retry_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._retry_btn.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
-        self._retry_btn.setFixedHeight(18)
+        self._retry_btn.setFixedHeight(20)
         self._retry_btn.setStyleSheet(
             f"QPushButton {{ color: {C.RED}; background: transparent;"
             f" border: 1px solid {C.RED}; border-radius: 3px; padding: 0 7px; }}"
             f"QPushButton:hover {{ color: {C.WHITE}; background: {C.CRIMSON}; }}")
         self._retry_btn.clicked.connect(self._retry_last)
         self._retry_btn.hide()
-        alog_row.addWidget(self._retry_btn)
-        alw = QWidget(); alw.setStyleSheet("background: transparent;"); alw.setLayout(alog_row)
-        lay.addWidget(alw)
-        self._log = LogWidget()
-        self._log.setFixedHeight(104)
-        lay.addWidget(self._log)
+        tabbar.addWidget(self._retry_btn)
+        cbody.addLayout(tabbar)
 
-        # ── CONVERSATION / CHAT ──
-        lay.addWidget(_sec("CONVERSATION / CHAT"))
+        self._console_stack = QStackedWidget()
+        self._log = LogWidget()
+        self._console_stack.addWidget(self._log)                   # 0 = activity log
+
         chat_scroll = QScrollArea()
         chat_scroll.setWidgetResizable(True)
         chat_scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -2850,7 +2971,9 @@ class MainWindow(QMainWindow):
         self._chat_lay.addStretch()
         chat_scroll.setWidget(chat_body)
         self._chat_scroll = chat_scroll
-        lay.addWidget(chat_scroll, stretch=1)
+        self._console_stack.addWidget(chat_scroll)                 # 1 = conversation
+        cbody.addWidget(self._console_stack, 1)
+        lay.addWidget(consp, 1)
         # (greeting / prior conversation is restored by _load_history at startup)
 
         # ── suggestion / offer card (hidden until Jarvis offers something) ──
@@ -2892,67 +3015,41 @@ class MainWindow(QMainWindow):
         self._offer_tmr.timeout.connect(self._hide_offer)
         lay.addWidget(self._offer_card)
 
-        sep = QFrame(); sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setStyleSheet(f"color: {C.BORDER}; margin: 2px 0;")
-        lay.addWidget(sep)
-
-        lay.addWidget(_sec("FILE UPLOAD"))
+        # ── FILE UPLOAD (slim) ──
+        fup, fb = self._panel("FILE UPLOAD")
+        fb.setContentsMargins(9, 7, 9, 7); fb.setSpacing(4)
         self._drop_zone = FileDropZone()
+        self._drop_zone.setFixedHeight(44)
         self._drop_zone.file_selected.connect(self._on_file_selected)
-        lay.addWidget(self._drop_zone)
-
+        fb.addWidget(self._drop_zone)
         self._file_hint = QLabel("No file loaded — drop or click above to upload")
         self._file_hint.setFont(QFont("Courier New", 7))
-        self._file_hint.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
+        self._file_hint.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent; border: none;")
         self._file_hint.setWordWrap(True)
-        lay.addWidget(self._file_hint)
+        fb.addWidget(self._file_hint)
+        lay.addWidget(fup)
 
-        sep2 = QFrame(); sep2.setFrameShape(QFrame.Shape.HLine)
-        sep2.setStyleSheet(f"color: {C.BORDER}; margin: 2px 0;")
-        lay.addWidget(sep2)
+        # ── COMMAND INPUT ──
+        cip, ib = self._panel("COMMAND INPUT")
+        ib.setContentsMargins(9, 7, 9, 7)
+        ib.addLayout(self._build_input_row())
+        lay.addWidget(cip)
 
-        lay.addWidget(_sec("COMMAND INPUT"))
-        lay.addLayout(self._build_input_row())
-
-        self._mute_btn = QPushButton("🎙  MICROPHONE ACTIVE")
-        self._mute_btn.setFixedHeight(30)
-        self._mute_btn.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
-        self._mute_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._mute_btn.clicked.connect(self._toggle_mute)
-        self._style_mute_btn()
-        lay.addWidget(self._mute_btn)
-
-        fs_btn = QPushButton("⛶  FULLSCREEN  [F11]")
-        fs_btn.setFixedHeight(26)
-        fs_btn.setFont(QFont("Courier New", 7))
-        fs_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        fs_btn.setStyleSheet(f"""
-            QPushButton {{
-                background: transparent; color: {C.TEXT_MED};
-                border: 1px solid {C.BORDER}; border-radius: 3px;
-            }}
-            QPushButton:hover {{
-                color: {C.PRI}; border: 1px solid {C.BORDER_B};
-            }}
-        """)
-        fs_btn.clicked.connect(self._toggle_fullscreen)
-        lay.addWidget(fs_btn)
-
-        set_btn = QPushButton("⚙  SETTINGS  ·  API KEYS")
-        set_btn.setFixedHeight(26)
-        set_btn.setFont(QFont("Courier New", 7))
-        set_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        set_btn.setStyleSheet(f"""
-            QPushButton {{
-                background: transparent; color: {C.TEXT_MED};
-                border: 1px solid {C.BORDER}; border-radius: 3px;
-            }}
-            QPushButton:hover {{ color: {C.PRI}; border: 1px solid {C.BORDER_B}; }}
-        """)
-        set_btn.clicked.connect(lambda: self._show_setup(editing=True))
-        lay.addWidget(set_btn)
-
+        self._show_console("log")      # default tab = merged activity feed
         return w
+
+    def _show_console(self, which: str):
+        self._console_stack.setCurrentIndex(0 if which == "log" else 1)
+
+        def st(active):
+            if active:
+                return (f"QPushButton {{ color: {C.BG}; background: {C.PRI};"
+                        f" border: 1px solid {C.PRI}; border-radius: 3px; padding: 0 9px; }}")
+            return (f"QPushButton {{ color: {C.TEXT_MED}; background: {C.PANEL2};"
+                    f" border: 1px solid {C.BORDER}; border-radius: 3px; padding: 0 9px; }}"
+                    f"QPushButton:hover {{ color: {C.PRI}; border: 1px solid {C.BORDER_B}; }}")
+        self._con_tab_log.setStyleSheet(st(which == "log"))
+        self._con_tab_chat.setStyleSheet(st(which == "chat"))
 
     def _build_input_row(self) -> QHBoxLayout:
         row = QHBoxLayout(); row.setSpacing(5)
@@ -2987,20 +3084,46 @@ class MainWindow(QMainWindow):
 
     def _build_footer(self) -> QWidget:
         w = QWidget()
-        w.setFixedHeight(22)
+        w.setFixedHeight(30)
         w.setStyleSheet(f"background: {C.DARK}; border-top: 1px solid {C.BORDER};")
-        lay = QHBoxLayout(w); lay.setContentsMargins(14, 0, 14, 0)
+        lay = QHBoxLayout(w); lay.setContentsMargins(12, 0, 12, 0); lay.setSpacing(7)
 
-        def _fl(txt, color=C.TEXT_MED):
-            l = QLabel(txt); l.setFont(QFont("Courier New", 7))
-            l.setStyleSheet(f"color: {color}; background: transparent;")
-            return l
+        # left: live status badges (updated via set_badge)
+        self._badge_core   = QLabel("[ AI CORE: ACTIVE ]")
+        self._badge_bridge = QLabel("[ SYS: READY ]")
+        self._badge_model  = QLabel("[ MODEL: v4.2 ]")
+        for b, col in ((self._badge_core, C.GREEN), (self._badge_bridge, C.GREEN),
+                       (self._badge_model, C.PRI)):
+            b.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+            b.setStyleSheet(f"color: {col}; background: transparent; border: none; padding: 0 2px;")
+            lay.addWidget(b)
+        lay.addStretch()
 
-        lay.addWidget(_fl("[F4] Mute  ·  [F11] Fullscreen"))
+        ver = QLabel("SYS: VERIFIED  //  0x7F8000FF  //  RUNNING")
+        ver.setFont(QFont("Courier New", 7))
+        ver.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+        lay.addWidget(ver)
         lay.addStretch()
-        lay.addWidget(_fl("Arvion Industries  ·  J.A.R.V.I.S  ·  by Amen"))
-        lay.addStretch()
-        lay.addWidget(_fl("© STARK INDUSTRIES", C.PRI_DIM))
+
+        # right: mic toggle, fullscreen, settings
+        self._mute_btn = QPushButton("🎙  MICROPHONE ACTIVE")
+        self._mute_btn.setFixedHeight(22)
+        self._mute_btn.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+        self._mute_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._mute_btn.clicked.connect(self._toggle_mute)
+        self._style_mute_btn()
+        lay.addWidget(self._mute_btn)
+
+        def _util(txt, slot):
+            b = QPushButton(txt); b.setFixedHeight(22)
+            b.setFont(QFont("Courier New", 7)); b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setStyleSheet(
+                f"QPushButton {{ background: transparent; color: {C.TEXT_MED};"
+                f" border: 1px solid {C.BORDER}; border-radius: 3px; padding: 0 8px; }}"
+                f"QPushButton:hover {{ color: {C.PRI}; border: 1px solid {C.BORDER_B}; }}")
+            b.clicked.connect(slot); lay.addWidget(b); return b
+        _util("⛶ FULLSCREEN", self._toggle_fullscreen)
+        _util("⚙ SETTINGS · API KEYS", lambda: self._show_setup(editing=True))
         return w
 
     def _on_file_selected(self, path: str):
@@ -3107,6 +3230,10 @@ class MainWindow(QMainWindow):
     def _apply_level(self, level: float):
         try:
             self.hud.set_level(level)
+        except Exception:
+            pass
+        try:
+            self._sysviz.set_level(level)
         except Exception:
             pass
 
