@@ -14,3 +14,6 @@ memory/behavior_suggestions.json
 memory/media_history.json
 memory/interview_profile.json
 memory/local_media.json
+config/air_gestures.json
+config/ui_history.json
+config/contacts.json
