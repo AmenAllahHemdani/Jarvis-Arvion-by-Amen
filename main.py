@@ -932,6 +932,10 @@ class JarvisLive:
             self.ui.on_hotkey = self._wake_up
         except Exception:
             pass
+        # Capture real system OUTPUT audio (music + Jarvis's voice) via a BlackHole
+        # loopback device, so the AUDIO OUT graph shows the true spectrum.
+        self._out_cap_sent = 0.0
+        self._start_output_capture()
 
         # Wake-word standby: when enabled, mic audio is analysed on-device
         # and nothing streams to Gemini until "hey Jarvis" is heard.
@@ -1514,6 +1518,53 @@ class JarvisLive:
             await self.session.send_realtime_input(
                 audio=types.Blob(data=msg["data"], mime_type=msg["mime_type"])
             )
+
+    def _start_output_capture(self):
+        """Capture system audio OUTPUT via a BlackHole loopback device (if the
+        user has one set up) and push a real waveform + level to the AUDIO OUT
+        graph. No device → logs a hint and leaves AUDIO OUT flat (honest)."""
+        def worker():
+            try:
+                dev = None
+                for i, d in enumerate(sd.query_devices()):
+                    if d.get("max_input_channels", 0) > 0 and "blackhole" in d["name"].lower():
+                        dev = i
+                        break
+                if dev is None:
+                    print("[OutputCapture] No BlackHole device found — AUDIO OUT stays "
+                          "flat. To see the real output spectrum: install BlackHole "
+                          "(`brew install blackhole-2ch`) and route output through a "
+                          "Multi-Output Device that includes BlackHole.")
+                    return
+                info = sd.query_devices(dev)
+                sr = int(info.get("default_samplerate", 48000)) or 48000
+                ch = min(2, int(info.get("max_input_channels", 1)) or 1)
+
+                def cb(indata, frames, t, status):
+                    try:
+                        now = time.monotonic()
+                        if now - self._out_cap_sent < 0.045:        # ~22 fps
+                            return
+                        self._out_cap_sent = now
+                        mono = indata[:, 0] if getattr(indata, "ndim", 1) > 1 else indata
+                        x = mono.astype("float32")
+                        rms = float((x ** 2).mean()) ** 0.5
+                        step = max(1, x.shape[0] // 64)
+                        wave = (x[::step][:64] * 3.0).clip(-1.0, 1.0).tolist()
+                        self.ui.set_output_audio(wave, min(1.0, rms * 16.0))
+                    except Exception:
+                        pass
+
+                print(f"[OutputCapture] 🎧 capturing system output from [{dev}] "
+                      f"{info['name']}")
+                with sd.InputStream(device=dev, channels=ch, samplerate=sr,
+                                    dtype="float32", blocksize=1024, callback=cb):
+                    while True:
+                        time.sleep(1.0)
+            except Exception as e:
+                print(f"[OutputCapture] disabled ({e})")
+
+        threading.Thread(target=worker, daemon=True).start()
 
     async def _listen_audio(self):
         print("[JARVIS] 🎤 Mic started")

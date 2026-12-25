@@ -1913,14 +1913,13 @@ class ReactorView(QWidget):
 
 class SystemVisualizer(QWidget):
     """SYSTEM VISUALIZER / REAL-TIME panel — two independent sources + a radar:
-      • top graph (AUDIO OUT) — music / Jarvis's voice coming out of the speakers.
-        The mic can't hear headphone output, so this is an organic synthesized
-        waveform shown while a track is playing or Jarvis is speaking (not the
-        song's real spectrum — that needs a loopback device).
+      • top graph (AUDIO OUT) — the REAL captured system-output waveform (music +
+        Jarvis's voice) via a BlackHole loopback device. Flat when silent or when
+        no loopback device is configured.
       • bottom bars (MIC IN) — the real FFT spectrum of your microphone. Reacts
         to your voice; sits flat when the mic hears nothing.
       • radar cone — ring glow + sweep speed track live NETWORK throughput.
-    Mic via set_audio(waveform, spectrum); output flag via set_output_active();
+    MIC via set_audio(waveform, spectrum); OUTPUT via set_output_audio(waveform);
     net via set_net()."""
 
     N_BARS = 28
@@ -1934,22 +1933,22 @@ class SystemVisualizer(QWidget):
         self._mbars  = [0.0] * self.N_BARS   # MIC IN spectrum (bottom, 0..1)
         self._net    = 0.0                    # 0..1 network activity (cone)
         self._sweep  = 0.0
-        self._out    = False                  # music / Jarvis speaking is active
-        self._ophase = 0.0
         self._tmr = QTimer(self)
         self._tmr.timeout.connect(self._step)
         self._tmr.start(33)                 # ~30 fps
 
-    def set_output_active(self, b: bool):
-        """Something is coming out of the speakers (a track or Jarvis speaking)."""
-        self._out = bool(b)
-
     def set_net(self, frac: float):
         self._net = max(0.0, min(1.0, float(frac)))
 
+    def set_output_audio(self, waveform):
+        """Real captured system-output waveform (via BlackHole) → AUDIO OUT graph.
+        When no frames arrive (silence / no loopback device) it decays to flat."""
+        if waveform:
+            self._owave = [max(-1.0, min(1.0, float(v))) for v in waveform]
+
     def set_audio(self, waveform, spectrum):
-        """Real MIC data → bottom bars. (waveform is ignored; the top graph is
-        reserved for audio OUTPUT, which the mic can't capture.)"""
+        """Real MIC data → bottom bars. (waveform ignored; the top graph is the
+        audio OUTPUT, captured separately via set_output_audio.)"""
         if spectrum:
             n = self.N_BARS
             s = list(spectrum)
@@ -1962,24 +1961,9 @@ class SystemVisualizer(QWidget):
 
     def _step(self):
         self._t += 1
-        # MIC bars always decay toward silence; set_audio pushes them back up
+        # both graphs decay toward silence; fresh real frames push them back up
         self._mbars = [v * 0.80 for v in self._mbars]
-        # AUDIO OUT: organic (non-repeating) synth while output is active, else decay
-        if self._out:
-            self._ophase += 0.30
-            p = self._ophase
-            # incommensurate frequencies + a slow drifting envelope → never loops
-            env = max(0.18, 0.45 + 0.30 * math.sin(p * 0.13)
-                                 + 0.18 * math.sin(p * 0.071 + 1.3))
-            w = []
-            for i in range(64):
-                s = (math.sin(i * 0.33 + p)
-                     + 0.6 * math.sin(i * 0.77 - p * 1.37)
-                     + 0.35 * math.sin(i * 1.90 + p * 0.60))
-                w.append(max(-1.0, min(1.0, s * env * 0.5 + random.uniform(-0.05, 0.05))))
-            self._owave = w
-        else:
-            self._owave = [v * 0.88 for v in self._owave]
+        self._owave = [v * 0.82 for v in self._owave]
         self._sweep += 0.02 + self._net * 0.22     # cone sweep speeds up with net
         self.update()
 
@@ -2076,7 +2060,8 @@ class MainWindow(QMainWindow):
     _tool_sig   = pyqtSignal(str, bool, str) # tool name, ok?, detail — per-tool result
     _hotkey_sig = pyqtSignal()               # global summon hotkey pressed
     _level_sig  = pyqtSignal(float)          # live audio level 0..1 → reactor pulse
-    _audio_sig  = pyqtSignal(object, object) # (waveform, spectrum) → visualizer
+    _audio_sig  = pyqtSignal(object, object) # (waveform, spectrum) → MIC IN
+    _outaud_sig = pyqtSignal(object, float)  # (waveform, level) → AUDIO OUT (BlackHole)
 
     def __init__(self, face_path: str):
         super().__init__()
@@ -2138,6 +2123,8 @@ class MainWindow(QMainWindow):
         # the mic can't hear); real voice via the mic still overrides this.
         self._real_level     = 0.0
         self._real_level_t   = 0.0
+        self._out_level      = 0.0            # real captured system-output level
+        self._out_level_t    = 0.0
         self._music_phase    = 0.0
         self._jarvis_speaking = False
         self._pulse_tmr = QTimer(self)
@@ -2151,6 +2138,7 @@ class MainWindow(QMainWindow):
         self._hotkey_sig.connect(self._on_hotkey)
         self._level_sig.connect(self._apply_level)
         self._audio_sig.connect(self._apply_audio)
+        self._outaud_sig.connect(self._apply_output_audio)
         self._state_sig.connect(self._apply_state)
         self._badge_sig.connect(self._apply_badge)
         self._offer_sig.connect(self._show_offer)
@@ -3341,38 +3329,31 @@ class MainWindow(QMainWindow):
             pass
 
     def _music_pulse(self):
-        """Drive the reactor "ball" + the AUDIO OUT graph. Priority:
-        Jarvis speaking → talk-like bob; your voice (mic) → real level;
-        a track playing → gentle music pulse; otherwise settle to calm."""
-        speaking = getattr(self, "_jarvis_speaking", False)
-        playing  = bool(getattr(_nowplaying, "playing", False) and _nowplaying.title)
-        try:
-            self._sysviz.set_output_active(speaking or playing)
-        except Exception:
-            pass
+        """Drive the reactor "ball". Priority: real captured OUTPUT (music or
+        Jarvis's voice via BlackHole) → your mic voice → Jarvis-speaking fallback
+        bob (only when there's no loopback capture) → settle to calm."""
+        now = time.monotonic()
 
-        if speaking:
-            # talk-like: faster + bursty, so the core looks like it's speaking
+        # real captured output (music + Jarvis's own voice) drives it directly
+        if (now - self._out_level_t < 0.3) and self._out_level > 0.02:
+            try:
+                self.hud.set_level(min(1.0, self._out_level))
+            except Exception:
+                pass
+            return
+
+        # your real voice (mic) drives it if heard very recently
+        if (now - self._real_level_t < 0.4) and self._real_level > 0.05:
+            return
+
+        # fallback (no BlackHole capture): bob while Jarvis is speaking
+        if getattr(self, "_jarvis_speaking", False):
             self._music_phase += 0.5
             p = self._music_phase
             lvl = (0.35 + 0.40 * abs(math.sin(p))) * (0.55 + 0.45 * abs(math.sin(p * 2.9)))
             lvl += random.uniform(-0.05, 0.08)
             try:
                 self.hud.set_level(max(0.1, min(1.0, lvl)))
-            except Exception:
-                pass
-            return
-
-        # your real voice (mic) drives it if it was heard very recently
-        if (time.monotonic() - self._real_level_t < 0.4) and self._real_level > 0.05:
-            return
-
-        if playing:
-            self._music_phase += 0.22
-            lvl = (0.28 + 0.26 * abs(math.sin(self._music_phase))
-                   + 0.15 * abs(math.sin(self._music_phase * 2.7)))
-            try:
-                self.hud.set_level(min(1.0, lvl))
             except Exception:
                 pass
             return
@@ -3386,6 +3367,16 @@ class MainWindow(QMainWindow):
     def _apply_audio(self, waveform, spectrum):
         try:
             self._sysviz.set_audio(waveform, spectrum)
+        except Exception:
+            pass
+
+    def _apply_output_audio(self, waveform, level):
+        """Real captured system-output audio (BlackHole) → AUDIO OUT graph +
+        reactor ball (so music and Jarvis's own voice drive the core for real)."""
+        self._out_level   = max(0.0, min(1.0, float(level)))
+        self._out_level_t = time.monotonic()
+        try:
+            self._sysviz.set_output_audio(waveform)
         except Exception:
             pass
 
@@ -3497,8 +3488,13 @@ class JarvisUI:
         self._win._level_sig.emit(float(level))
 
     def set_audio(self, waveform, spectrum):
-        """Thread-safe: real mic waveform + FFT spectrum → SYSTEM VISUALIZER."""
+        """Thread-safe: real mic waveform + FFT spectrum → MIC IN graph."""
         self._win._audio_sig.emit(waveform, spectrum)
+
+    def set_output_audio(self, waveform, level):
+        """Thread-safe: real captured system-OUTPUT waveform + level (BlackHole)
+        → AUDIO OUT graph + reactor core."""
+        self._win._outaud_sig.emit(waveform, float(level))
 
     def write_log(self, text: str):
         self._win._log_sig.emit(text)
