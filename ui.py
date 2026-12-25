@@ -1929,9 +1929,15 @@ class SystemVisualizer(QWidget):
         self._spec  = [0.0] * self.N_BARS   # smoothed FFT magnitudes (0..1)
         self._cpu   = 0.0                    # 0..1 CPU load (drives the cone)
         self._sweep = 0.0
+        self._music = False                  # a track is playing (headphones)
         self._tmr = QTimer(self)
         self._tmr.timeout.connect(self._step)
         self._tmr.start(33)                 # ~30 fps
+
+    def set_music_active(self, b: bool):
+        """A track is playing. Mic can't hear headphone output, so when there's
+        no real mic signal we animate a lively (synthetic) pattern instead."""
+        self._music = bool(b)
 
     def set_audio(self, waveform, spectrum):
         """Real mic data: waveform (list −1..1) + spectrum (list 0..1)."""
@@ -1956,6 +1962,20 @@ class SystemVisualizer(QWidget):
         # decay audio toward silence when no fresh frames arrive (muted/standby)
         self._wave = [v * 0.90 for v in self._wave]
         self._spec = [v * 0.90 for v in self._spec]
+        # if a track is playing but the mic hears nothing (headphone output),
+        # synthesize a lively musical-looking pattern so the panel still moves.
+        energy = sum(abs(v) for v in self._wave) + sum(self._spec)
+        if self._music and energy < 0.6:
+            t    = self._t * 0.17
+            beat = 0.5 + 0.5 * math.sin(self._t * 0.24)          # slow pulse
+            self._wave = [(math.sin(i * 0.40 + t) + 0.5 * math.sin(i * 0.93 - t * 1.3))
+                          * (0.30 + 0.55 * beat) for i in range(64)]
+            self._spec = [max(0.04,
+                              (0.35 + 0.65 * beat)
+                              * (0.30 + 0.70 * abs(math.sin(i * 0.5 + t)))
+                              * (1.0 - i / 40.0)
+                              + 0.12 * abs(math.sin(self._t * 0.5 + i)))
+                          for i in range(self.N_BARS)]
         self._sweep += 0.03 + self._cpu * 0.12     # cone sweep speeds up under load
         self.update()
 
@@ -2100,6 +2120,15 @@ class MainWindow(QMainWindow):
         self._metric_tmr.timeout.connect(self._update_metrics)
         self._metric_tmr.start(2000)
         self._update_metrics()
+
+        # drive reactor + visualizer motion from a playing track (headphone audio
+        # the mic can't hear); real voice via the mic still overrides this.
+        self._real_level   = 0.0
+        self._real_level_t = 0.0
+        self._music_phase  = 0.0
+        self._pulse_tmr = QTimer(self)
+        self._pulse_tmr.timeout.connect(self._music_pulse)
+        self._pulse_tmr.start(55)                 # ~18 fps
 
         self._last_cmd = ""                       # last command, for ↻ retry
         self.on_hotkey = None                     # set by main.py → _wake_up
@@ -2535,20 +2564,41 @@ class MainWindow(QMainWindow):
             net_str = f"NET: {net:.1f} MB/s"
         self._net.set_value(net_str, min(100.0, net * 12))
 
-        # GPU
+        # GPU — Macs usually report no GPU util → repurpose this gauge to DISK
         gpu = snap["gpu"]
+        disk_pct = None
         if gpu >= 0:
+            self._bar_gpu._label, self._bar_gpu._sub = "GPU", "GPU LOAD"
             self._bar_gpu.set_value(gpu, f"{gpu:.0f}%")
         else:
-            self._bar_gpu.set_value(0, "N/A")
+            try:
+                disk_pct = psutil.disk_usage("/").percent
+            except Exception:
+                disk_pct = None
+            if disk_pct is not None:
+                self._bar_gpu._label, self._bar_gpu._sub = "DSK", "DISK USE"
+                self._bar_gpu.set_value(disk_pct, f"{disk_pct:.0f}%")
+            else:
+                self._bar_gpu.set_value(0, "N/A")
 
-        # TMP
+        # TMP — Apple Silicon reports no temp → repurpose this gauge to BATTERY
         tmp = snap["tmp"]
+        bat_pct = None
         if tmp >= 0:
+            self._bar_tmp._label, self._bar_tmp._sub = "TMP", "SYS TEMP"
             tmp_pct = min(100, (tmp / 100) * 100)
             self._bar_tmp.set_value(tmp_pct, f"{tmp:.0f}°C")
         else:
-            self._bar_tmp.set_value(0, "N/A")
+            try:
+                b = psutil.sensors_battery()
+                bat_pct = b.percent if b else None
+            except Exception:
+                bat_pct = None
+            if bat_pct is not None:
+                self._bar_tmp._label, self._bar_tmp._sub = "BAT", "BATTERY"
+                self._bar_tmp.set_value(bat_pct, f"{bat_pct:.0f}%")
+            else:
+                self._bar_tmp.set_value(0, "N/A")
 
         try:
             boot_t  = psutil.boot_time()
@@ -2569,11 +2619,21 @@ class MainWindow(QMainWindow):
 
         # SYSTEM VISUALIZER — real telemetry readouts + CPU-driven cone
         try:
-            gpu_s = f"{gpu:.0f}%" if gpu >= 0 else "N/A"
-            tmp_s = f"{tmp:.0f}°C" if tmp >= 0 else "N/A"
+            if gpu >= 0:
+                g_s = f"GPU {gpu:.0f}%"
+            elif disk_pct is not None:
+                g_s = f"DISK {disk_pct:.0f}%"
+            else:
+                g_s = "GPU N/A"
+            if tmp >= 0:
+                t_s = f"TMP {tmp:.0f}°C"
+            elif bat_pct is not None:
+                t_s = f"BATT {bat_pct:.0f}%"
+            else:
+                t_s = "TMP N/A"
             self._viz_stat1.setText(f"CPU {cpu:.0f}%  ·  MEM {mem:.0f}%  ·  {net_str}")
             self._viz_stat2.setText(
-                f"GPU {gpu_s}  ·  TMP {tmp_s}  ·  PROC {proc_count if proc_count is not None else '--'}")
+                f"{g_s}  ·  {t_s}  ·  PROC {proc_count if proc_count is not None else '--'}")
             self._sysviz.set_load(cpu / 100.0)
         except Exception:
             pass
@@ -3257,8 +3317,31 @@ class MainWindow(QMainWindow):
         self.hud.speaking = (state == "SPEAKING")
 
     def _apply_level(self, level: float):
+        self._real_level   = level
+        self._real_level_t = time.monotonic()
         try:
             self.hud.set_level(level)
+        except Exception:
+            pass
+
+    def _music_pulse(self):
+        """When a track is playing, make the reactor + visualizer move even though
+        the mic can't hear headphone output. Real voice (mic) still takes over."""
+        playing = bool(getattr(_nowplaying, "playing", False) and _nowplaying.title)
+        try:
+            self._sysviz.set_music_active(playing)
+        except Exception:
+            pass
+        if not playing:
+            return
+        # if the mic recently heard real sound (your voice), let that drive it
+        if (time.monotonic() - self._real_level_t < 0.4) and self._real_level > 0.05:
+            return
+        self._music_phase += 0.22
+        lvl = (0.30 + 0.28 * abs(math.sin(self._music_phase))
+               + 0.16 * abs(math.sin(self._music_phase * 2.7)))
+        try:
+            self.hud.set_level(min(1.0, lvl))
         except Exception:
             pass
 
