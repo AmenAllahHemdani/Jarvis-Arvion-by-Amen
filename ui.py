@@ -21,7 +21,7 @@ from PyQt6.QtCore import (
 from PyQt6.QtGui import (
     QBrush, QColor, QConicalGradient, QDragEnterEvent, QDropEvent, QFont,
     QFontDatabase, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen,
-    QPixmap, QRadialGradient, QShortcut,
+    QPixmap, QPolygonF, QRadialGradient, QShortcut,
 )
 from PyQt6.QtWidgets import (
     QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
@@ -1940,11 +1940,19 @@ class SystemVisualizer(QWidget):
     def set_net(self, frac: float):
         self._net = max(0.0, min(1.0, float(frac)))
 
-    def set_output_audio(self, waveform):
-        """Real captured system-output waveform (via BlackHole) → AUDIO OUT graph.
-        When no frames arrive (silence / no loopback device) it decays to flat."""
-        if waveform:
-            self._owave = [max(-1.0, min(1.0, float(v))) for v in waveform]
+    def set_output_audio(self, envelope):
+        """Real captured system-output amplitude envelope (0..1 per bucket, via
+        BlackHole) → AUDIO OUT waveform. Smoothed so it reads like a clean sound
+        wave. Flat when silent / no loopback device."""
+        if not envelope:
+            return
+        n = 64
+        s = list(envelope)
+        if len(s) != n:
+            s = [s[int(i * len(s) / n)] for i in range(n)]
+        for i in range(n):
+            tgt = max(0.0, min(1.0, float(s[i])))
+            self._owave[i] += (tgt - self._owave[i]) * (0.6 if tgt > self._owave[i] else 0.3)
 
     def set_audio(self, waveform, spectrum):
         """Real MIC data → bottom bars. (waveform ignored; the top graph is the
@@ -1986,23 +1994,31 @@ class SystemVisualizer(QWidget):
         gx, gy, gw = 6, 6, left_w - 12
         row_h = (H - 12 - gap) / 2
 
-        # ── 1. AUDIO OUT — music / Jarvis voice (synthesized waveform) ──
+        # ── 1. AUDIO OUT — real captured output as a filled, mirrored sound wave ──
         r1 = QRectF(gx, gy, gw, row_h)
         self._graph_box(p, r1, "AUDIO OUT")
         p.setClipRect(r1)
         cyc = r1.center().y()
-        p.setPen(QPen(qcol(C.PRI_DIM, 50), 1))
-        p.drawLine(QPointF(r1.left(), cyc), QPointF(r1.right(), cyc))
+        amp = row_h * 0.42
         n = len(self._owave)
-        if n > 1:
-            p.setPen(QPen(qcol(C.PRI, 230), 1.4))
-            prev = None
-            for i, v in enumerate(self._owave):
-                x = r1.left() + gw * i / (n - 1)
-                y = cyc - v * (row_h * 0.44)
-                if prev is not None:
-                    p.drawLine(QPointF(prev[0], prev[1]), QPointF(x, y))
-                prev = (x, y)
+        # light 3-point spatial smoothing → a smooth envelope, not a jagged zig-zag
+        env = [(self._owave[max(0, i - 1)] + self._owave[i]
+                + self._owave[min(n - 1, i + 1)]) / 3.0 for i in range(n)]
+        top, bot = [], []
+        for i, v in enumerate(env):
+            x = r1.left() + gw * i / (n - 1)
+            top.append(QPointF(x, cyc - v * amp))
+            bot.append(QPointF(x, cyc + v * amp))
+        # filled body (mirror top + reversed bottom)
+        p.setPen(Qt.PenStyle.NoPen); p.setBrush(QBrush(qcol(C.PRI, 55)))
+        p.drawPolygon(QPolygonF(top + list(reversed(bot))))
+        # crisp top & bottom edges
+        p.setPen(QPen(qcol(C.PRI, 235), 1.3)); p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPolyline(QPolygonF(top))
+        p.drawPolyline(QPolygonF(bot))
+        # centre line
+        p.setPen(QPen(qcol(C.PRI_DIM, 45), 1))
+        p.drawLine(QPointF(r1.left(), cyc), QPointF(r1.right(), cyc))
         p.setClipping(False)
 
         # ── 2. MIC IN — real microphone FFT spectrum ──

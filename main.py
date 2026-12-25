@@ -1549,9 +1549,11 @@ class JarvisLive:
                         mono = indata[:, 0] if getattr(indata, "ndim", 1) > 1 else indata
                         x = mono.astype("float32")
                         rms = float((x ** 2).mean()) ** 0.5
-                        step = max(1, x.shape[0] // 64)
-                        wave = (x[::step][:64] * 3.0).clip(-1.0, 1.0).tolist()
-                        self.ui.set_output_audio(wave, min(1.0, rms * 16.0))
+                        # 64-bucket PEAK amplitude envelope → a clean "sound wave"
+                        # look (not an aliased raw-sample zig-zag)
+                        buckets = np.array_split(np.abs(x), 64)
+                        env = [float(min(1.0, b.max() * 7.0)) for b in buckets if b.size]
+                        self.ui.set_output_audio(env, min(1.0, rms * 16.0))
                     except Exception:
                         pass
 
