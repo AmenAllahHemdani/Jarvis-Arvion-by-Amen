@@ -1,3 +1,17 @@
+# ── macOS GUI-launch arch fix (must run before any action import) ──
+# When Jarvis is launched from a .app (LaunchServices) instead of a terminal,
+# `uname -p` reports "i386" on Apple Silicon, so platform.processor() returns
+# "i386". rubicon-objc (pulled in by pyautogui → mouseinfo) then binds the
+# x86-only objc_msgSendSuper_stret symbol and crashes on arm64. platform.machine()
+# stays correct ("arm64"), so pin processor() to the real arch up front.
+import platform as _platform
+if _platform.system() == "Darwin":
+    _mach = _platform.machine()
+    if _mach == "arm64":
+        _platform.processor = lambda: "arm"
+    elif _mach in ("x86_64", "i386"):
+        _platform.processor = (lambda _v=_mach: _v)
+
 import asyncio
 import collections
 import threading
