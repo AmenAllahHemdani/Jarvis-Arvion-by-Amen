@@ -1912,11 +1912,16 @@ class ReactorView(QWidget):
 
 
 class SystemVisualizer(QWidget):
-    """SYSTEM VISUALIZER / REAL-TIME panel, wired to real signals:
-      • top graph  — live oscilloscope of the mic waveform
-      • bottom bars — real FFT magnitude spectrum of the mic
-      • radar cone — sweep speed + glow scale with CPU load
-    Audio arrives via set_audio(waveform, spectrum); load via set_load(cpu)."""
+    """SYSTEM VISUALIZER / REAL-TIME panel — two independent sources + a radar:
+      • top graph (AUDIO OUT) — music / Jarvis's voice coming out of the speakers.
+        The mic can't hear headphone output, so this is an organic synthesized
+        waveform shown while a track is playing or Jarvis is speaking (not the
+        song's real spectrum — that needs a loopback device).
+      • bottom bars (MIC IN) — the real FFT spectrum of your microphone. Reacts
+        to your voice; sits flat when the mic hears nothing.
+      • radar cone — ring glow + sweep speed track live NETWORK throughput.
+    Mic via set_audio(waveform, spectrum); output flag via set_output_active();
+    net via set_net()."""
 
     N_BARS = 28
 
@@ -1924,60 +1929,67 @@ class SystemVisualizer(QWidget):
         super().__init__(parent)
         self.setMinimumHeight(150)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self._t     = 0
-        self._wave  = [0.0] * 64            # smoothed waveform (−1..1)
-        self._spec  = [0.0] * self.N_BARS   # smoothed FFT magnitudes (0..1)
-        self._cpu   = 0.0                    # 0..1 CPU load (drives the cone)
-        self._sweep = 0.0
-        self._music = False                  # a track is playing (headphones)
+        self._t      = 0
+        self._owave  = [0.0] * 64            # AUDIO OUT waveform (top, −1..1)
+        self._mbars  = [0.0] * self.N_BARS   # MIC IN spectrum (bottom, 0..1)
+        self._net    = 0.0                    # 0..1 network activity (cone)
+        self._sweep  = 0.0
+        self._out    = False                  # music / Jarvis speaking is active
+        self._ophase = 0.0
         self._tmr = QTimer(self)
         self._tmr.timeout.connect(self._step)
         self._tmr.start(33)                 # ~30 fps
 
-    def set_music_active(self, b: bool):
-        """A track is playing. Mic can't hear headphone output, so when there's
-        no real mic signal we animate a lively (synthetic) pattern instead."""
-        self._music = bool(b)
+    def set_output_active(self, b: bool):
+        """Something is coming out of the speakers (a track or Jarvis speaking)."""
+        self._out = bool(b)
+
+    def set_net(self, frac: float):
+        self._net = max(0.0, min(1.0, float(frac)))
 
     def set_audio(self, waveform, spectrum):
-        """Real mic data: waveform (list −1..1) + spectrum (list 0..1)."""
-        if waveform:
-            self._wave = [float(v) for v in waveform]
+        """Real MIC data → bottom bars. (waveform is ignored; the top graph is
+        reserved for audio OUTPUT, which the mic can't capture.)"""
         if spectrum:
             n = self.N_BARS
             s = list(spectrum)
-            # resample incoming spectrum to exactly N_BARS bins
-            if len(s) != n:
+            if len(s) != n:                                  # resample to N bins
                 s = [s[int(i * len(s) / n)] for i in range(n)]
-            # smooth toward the new spectrum (snappy rise, slower fall)
             for i in range(n):
                 tgt = max(0.0, min(1.0, float(s[i])))
-                self._spec[i] += (tgt - self._spec[i]) * (0.6 if tgt > self._spec[i] else 0.25)
-
-    def set_load(self, cpu: float):
-        self._cpu = max(0.0, min(1.0, float(cpu)))
+                # snappy rise, slower fall → reacts to real speech
+                self._mbars[i] += (tgt - self._mbars[i]) * (0.7 if tgt > self._mbars[i] else 0.3)
 
     def _step(self):
         self._t += 1
-        # decay audio toward silence when no fresh frames arrive (muted/standby)
-        self._wave = [v * 0.90 for v in self._wave]
-        self._spec = [v * 0.90 for v in self._spec]
-        # if a track is playing but the mic hears nothing (headphone output),
-        # synthesize a lively musical-looking pattern so the panel still moves.
-        energy = sum(abs(v) for v in self._wave) + sum(self._spec)
-        if self._music and energy < 0.6:
-            t    = self._t * 0.17
-            beat = 0.5 + 0.5 * math.sin(self._t * 0.24)          # slow pulse
-            self._wave = [(math.sin(i * 0.40 + t) + 0.5 * math.sin(i * 0.93 - t * 1.3))
-                          * (0.30 + 0.55 * beat) for i in range(64)]
-            self._spec = [max(0.04,
-                              (0.35 + 0.65 * beat)
-                              * (0.30 + 0.70 * abs(math.sin(i * 0.5 + t)))
-                              * (1.0 - i / 40.0)
-                              + 0.12 * abs(math.sin(self._t * 0.5 + i)))
-                          for i in range(self.N_BARS)]
-        self._sweep += 0.03 + self._cpu * 0.12     # cone sweep speeds up under load
+        # MIC bars always decay toward silence; set_audio pushes them back up
+        self._mbars = [v * 0.80 for v in self._mbars]
+        # AUDIO OUT: organic (non-repeating) synth while output is active, else decay
+        if self._out:
+            self._ophase += 0.30
+            p = self._ophase
+            # incommensurate frequencies + a slow drifting envelope → never loops
+            env = max(0.18, 0.45 + 0.30 * math.sin(p * 0.13)
+                                 + 0.18 * math.sin(p * 0.071 + 1.3))
+            w = []
+            for i in range(64):
+                s = (math.sin(i * 0.33 + p)
+                     + 0.6 * math.sin(i * 0.77 - p * 1.37)
+                     + 0.35 * math.sin(i * 1.90 + p * 0.60))
+                w.append(max(-1.0, min(1.0, s * env * 0.5 + random.uniform(-0.05, 0.05))))
+            self._owave = w
+        else:
+            self._owave = [v * 0.88 for v in self._owave]
+        self._sweep += 0.02 + self._net * 0.22     # cone sweep speeds up with net
         self.update()
+
+    def _graph_box(self, p, rect, label):
+        p.setPen(QPen(qcol(C.BORDER), 1)); p.setBrush(QBrush(qcol(C.BG)))
+        p.drawRoundedRect(rect, 3, 3)
+        p.setPen(QPen(qcol(C.PRI_DIM, 160), 1))
+        p.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
+        p.drawText(QRectF(rect.left() + 5, rect.top() + 3, rect.width() - 10, 12),
+                   Qt.AlignmentFlag.AlignLeft, label)
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -1990,52 +2002,49 @@ class SystemVisualizer(QWidget):
         gx, gy, gw = 6, 6, left_w - 12
         row_h = (H - 12 - gap) / 2
 
-        # ── 1. oscilloscope — real mic waveform ──
+        # ── 1. AUDIO OUT — music / Jarvis voice (synthesized waveform) ──
         r1 = QRectF(gx, gy, gw, row_h)
-        p.setPen(QPen(qcol(C.BORDER), 1)); p.setBrush(QBrush(qcol(C.BG)))
-        p.drawRoundedRect(r1, 3, 3)
+        self._graph_box(p, r1, "AUDIO OUT")
         p.setClipRect(r1)
-        # zero line
         cyc = r1.center().y()
         p.setPen(QPen(qcol(C.PRI_DIM, 50), 1))
         p.drawLine(QPointF(r1.left(), cyc), QPointF(r1.right(), cyc))
-        n = len(self._wave)
+        n = len(self._owave)
         if n > 1:
             p.setPen(QPen(qcol(C.PRI, 230), 1.4))
             prev = None
-            for i, v in enumerate(self._wave):
+            for i, v in enumerate(self._owave):
                 x = r1.left() + gw * i / (n - 1)
-                y = cyc - v * (row_h * 0.46)
+                y = cyc - v * (row_h * 0.44)
                 if prev is not None:
                     p.drawLine(QPointF(prev[0], prev[1]), QPointF(x, y))
                 prev = (x, y)
         p.setClipping(False)
 
-        # ── 2. real FFT spectrum bars ──
+        # ── 2. MIC IN — real microphone FFT spectrum ──
         r2 = QRectF(gx, gy + row_h + gap, gw, row_h)
-        p.setPen(QPen(qcol(C.BORDER), 1)); p.setBrush(QBrush(qcol(C.BG)))
-        p.drawRoundedRect(r2, 3, 3)
-        nb = len(self._spec)
+        self._graph_box(p, r2, "MIC IN")
+        nb = len(self._mbars)
         bw = r2.width() / nb
-        for i, v in enumerate(self._spec):
-            bh = max(0.0, min(1.0, v)) * (r2.height() - 6)
+        for i, v in enumerate(self._mbars):
+            bh = max(0.0, min(1.0, v)) * (r2.height() - 16)
             x = r2.left() + i * bw
             col = qcol(C.PRI) if v > 0.55 else qcol(C.PRI_DIM)
             p.fillRect(QRectF(x + 1, r2.bottom() - 3 - bh, bw - 2, bh), col)
 
-        # ── 3. radar cone — brightness + sweep reflect CPU load ──
+        # ── 3. radar cone — glow + sweep reflect NETWORK activity ──
         rx0 = left_w + gap
         rw  = W - rx0 - 6
         ccx = rx0 + rw / 2
         p.setBrush(Qt.BrushStyle.NoBrush)
         rings = 5
         top_y, bot_y = gy + 10, H - 14
-        glow = int(40 + self._cpu * 160)
+        glow = int(40 + self._net * 160)
         for i in range(rings):
             f = i / (rings - 1)
             ry = top_y + (bot_y - top_y) * f
             rr = (rw * 0.46) * (0.25 + 0.75 * f)
-            a = 70 + int(130 * f) + int(self._cpu * 50)
+            a = 70 + int(130 * f) + int(self._net * 50)
             p.setPen(QPen(qcol(C.PRI, min(255, a)), 1.3 if i == rings - 1 else 1))
             p.drawEllipse(QRectF(ccx - rr, ry - rr * 0.18, rr * 2, rr * 0.36))
         topr = rw * 0.46 * 0.25
@@ -2043,6 +2052,10 @@ class SystemVisualizer(QWidget):
         p.setPen(QPen(qcol(C.PRI_DIM, 120), 1))
         p.drawLine(QPointF(ccx - topr, top_y), QPointF(ccx - botr, bot_y))
         p.drawLine(QPointF(ccx + topr, top_y), QPointF(ccx + botr, bot_y))
+        p.setPen(QPen(qcol(C.PRI_DIM, 150), 1))
+        p.setFont(QFont("Courier New", 6, QFont.Weight.Bold))
+        p.drawText(QRectF(ccx - 40, top_y - 12, 80, 10),
+                   Qt.AlignmentFlag.AlignCenter, "NET RADAR")
         sdx = ccx + math.cos(self._sweep) * botr
         sdy = bot_y + math.sin(self._sweep) * botr * 0.18
         p.setPen(Qt.PenStyle.NoPen); p.setBrush(QBrush(qcol(C.WHITE, min(255, 150 + glow))))
@@ -2123,9 +2136,10 @@ class MainWindow(QMainWindow):
 
         # drive reactor + visualizer motion from a playing track (headphone audio
         # the mic can't hear); real voice via the mic still overrides this.
-        self._real_level   = 0.0
-        self._real_level_t = 0.0
-        self._music_phase  = 0.0
+        self._real_level     = 0.0
+        self._real_level_t   = 0.0
+        self._music_phase    = 0.0
+        self._jarvis_speaking = False
         self._pulse_tmr = QTimer(self)
         self._pulse_tmr.timeout.connect(self._music_pulse)
         self._pulse_tmr.start(55)                 # ~18 fps
@@ -2634,7 +2648,8 @@ class MainWindow(QMainWindow):
             self._viz_stat1.setText(f"CPU {cpu:.0f}%  ·  MEM {mem:.0f}%  ·  {net_str}")
             self._viz_stat2.setText(
                 f"{g_s}  ·  {t_s}  ·  PROC {proc_count if proc_count is not None else '--'}")
-            self._sysviz.set_load(cpu / 100.0)
+            # radar cone now reflects NETWORK throughput (net is MB/s)
+            self._sysviz.set_net(min(1.0, (net * 1024.0) / 400.0))   # 400 KB/s ≈ full
         except Exception:
             pass
 
@@ -3315,6 +3330,7 @@ class MainWindow(QMainWindow):
     def _apply_state(self, state: str):
         self.hud.state    = state
         self.hud.speaking = (state == "SPEAKING")
+        self._jarvis_speaking = (state == "SPEAKING")
 
     def _apply_level(self, level: float):
         self._real_level   = level
@@ -3325,23 +3341,45 @@ class MainWindow(QMainWindow):
             pass
 
     def _music_pulse(self):
-        """When a track is playing, make the reactor + visualizer move even though
-        the mic can't hear headphone output. Real voice (mic) still takes over."""
-        playing = bool(getattr(_nowplaying, "playing", False) and _nowplaying.title)
+        """Drive the reactor "ball" + the AUDIO OUT graph. Priority:
+        Jarvis speaking → talk-like bob; your voice (mic) → real level;
+        a track playing → gentle music pulse; otherwise settle to calm."""
+        speaking = getattr(self, "_jarvis_speaking", False)
+        playing  = bool(getattr(_nowplaying, "playing", False) and _nowplaying.title)
         try:
-            self._sysviz.set_music_active(playing)
+            self._sysviz.set_output_active(speaking or playing)
         except Exception:
             pass
-        if not playing:
+
+        if speaking:
+            # talk-like: faster + bursty, so the core looks like it's speaking
+            self._music_phase += 0.5
+            p = self._music_phase
+            lvl = (0.35 + 0.40 * abs(math.sin(p))) * (0.55 + 0.45 * abs(math.sin(p * 2.9)))
+            lvl += random.uniform(-0.05, 0.08)
+            try:
+                self.hud.set_level(max(0.1, min(1.0, lvl)))
+            except Exception:
+                pass
             return
-        # if the mic recently heard real sound (your voice), let that drive it
+
+        # your real voice (mic) drives it if it was heard very recently
         if (time.monotonic() - self._real_level_t < 0.4) and self._real_level > 0.05:
             return
-        self._music_phase += 0.22
-        lvl = (0.30 + 0.28 * abs(math.sin(self._music_phase))
-               + 0.16 * abs(math.sin(self._music_phase * 2.7)))
+
+        if playing:
+            self._music_phase += 0.22
+            lvl = (0.28 + 0.26 * abs(math.sin(self._music_phase))
+                   + 0.15 * abs(math.sin(self._music_phase * 2.7)))
+            try:
+                self.hud.set_level(min(1.0, lvl))
+            except Exception:
+                pass
+            return
+
+        # idle → let the core settle down
         try:
-            self.hud.set_level(min(1.0, lvl))
+            self.hud.set_level(0.0)
         except Exception:
             pass
 
