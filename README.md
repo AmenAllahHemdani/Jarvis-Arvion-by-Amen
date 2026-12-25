@@ -28,10 +28,18 @@ voice, with OpenRouter free models as auxiliary brains.
 - 📱 **Telegram bridge** — message your bot: when your computer is on, commands run
   with full tool access; when it's off, a Cloudflare Worker answers 24/7.
   A Flutter mobile app with the same HUD is also part of the project.
-- 📺 **HUD desktop interface** — arc reactor, live CPU/MEM/NET/GPU metrics, a
-  Now-Playing card with transport buttons, real connection/model status badges,
-  and an activity log. `F4` mutes (and *fully releases* the mic so Bluetooth
-  headphones keep hi-fi quality), `F11` fullscreen.
+- 📺 **Tactical HUD interface** — a single-screen Stark-style dashboard (fits
+  1280×800, no scrolling): an animated **arc-reactor core** (GPU-rendered HTML,
+  with a QPainter fallback) that turns **blue when the mic is open / red when
+  muted** and pulses with live audio; live **CPU / MEM / DISK / BATTERY / NET**
+  gauges; a real-time **SYSTEM VISUALIZER** (output waveform, mic spectrum,
+  network radar); a **categorized command palette** that runs every tool in one
+  click (SEND MESSAGE / EMAIL pop a small form); a **tabbed Activity-Log / Chat
+  console** with per-tool ✓/✗ results and one-click **↻ retry**; a Now-Playing
+  card; and an in-app **Settings** panel for your API keys. Conversation and log
+  **persist across restarts**. `F4` mutes (and *fully releases* the mic so
+  Bluetooth headphones keep hi-fi quality), `F11` fullscreen, **`⌃⌥J` summons
+  Jarvis from anywhere** (global hotkey).
 - 🛡 **Self-healing** — automatic session resume on disconnects, live-model
   failover when Google breaks one, dynamic OpenRouter model discovery (the free
   list changes weekly), and account-level rate-limit backoff.
@@ -65,16 +73,37 @@ python main.py
 | `telegram_bot_token` | [@BotFather](https://t.me/BotFather) | optional — Telegram bridge |
 | `email_sender` / `email_app_password` | Gmail app password | optional — "email me this" |
 
-Everything optional can stay empty — the assistant degrades gracefully.
+Everything optional can stay empty — the assistant degrades gracefully. On first
+launch an **initialisation overlay** asks for the keys; afterwards you can edit
+them anytime from the **⚙ SETTINGS · API KEYS** button at the bottom of the HUD
+(blank fields keep the existing key, so you never wipe a key by accident).
 
 ### macOS permissions (first run)
 
 Grant your terminal app these, one time, when prompted:
 
 - **Microphone** — to hear you
-- **Accessibility** — to type, press hotkeys, open apps via Spotlight
+- **Accessibility** — to type, press hotkeys, open apps via Spotlight, **and for
+  the global `⌃⌥J` summon hotkey** (pynput). Without it the app still runs; only
+  the hotkey is inactive.
 - **Automation → browser** — to find/control YouTube tabs for media control
 - **Screen Recording** — for "what's on my screen?"
+
+### Live audio visualizer (optional, macOS)
+
+The HUD's **AUDIO OUT** graph shows the real spectrum of whatever's playing
+(music, Jarvis's own voice). macOS can't capture another app's output without a
+loopback driver, so this is opt-in:
+
+1. `brew install blackhole-2ch`  (then `sudo killall coreaudiod` so macOS loads it)
+2. **Audio MIDI Setup** → **＋ → Create Multi-Output Device** → tick **both** your
+   speakers/headphones **and** **BlackHole 2ch**.
+3. Set that **Multi-Output Device** as your system output (menu-bar sound icon).
+4. Restart Jarvis — you'll see `[OutputCapture] 🎧 capturing system output …`.
+
+Skip all this and AUDIO OUT simply stays flat; the **MIC IN** spectrum (your
+voice) and everything else work without it. Switch output back to your plain
+headphones anytime to return to normal (full volume-key control).
 
 ## Talk to him
 
