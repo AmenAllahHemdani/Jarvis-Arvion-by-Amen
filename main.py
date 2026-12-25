@@ -24,6 +24,7 @@ from actions.weather_report    import weather_action
 from actions.send_message      import send_message
 from actions.reminder          import reminder
 from actions.computer_settings import computer_settings
+from actions.window_control    import window_control
 from actions.screen_processor  import screen_process
 from actions.youtube_video     import youtube_video
 from actions.desktop           import desktop_control
@@ -155,6 +156,31 @@ TOOL_DECLARATIONS = [
                 }
             },
             "required": ["app_name"]
+        }
+    },
+    {
+        "name": "window_control",
+        "description": (
+            "Switch focus between ALREADY-OPEN apps and windows. It NEVER launches "
+            "anything — use open_app to launch. Use this when the user says "
+            "'switch to Teams', 'go to / show / bring up the Teams window (or "
+            "screen)', 'move to WhatsApp', 'show me Chrome'. When the user says "
+            "'no, the OTHER one / the other account / the other window' because "
+            "two windows of the same app are open (e.g. two Brave windows or "
+            "profiles), call action 'next_window' (optionally with app_name) to "
+            "flip to the other window, or 'raise_window' with target=<some text "
+            "from that window's title> to jump to a specific one. 'list_windows' "
+            "shows every open window and its title (use it to find the right "
+            "target, or when unsure which window the user means)."
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "action":   {"type": "STRING", "description": "switch_to | next_window | raise_window | list_windows"},
+                "app_name": {"type": "STRING", "description": "App to focus/switch (e.g. 'Teams', 'Brave', 'WhatsApp')"},
+                "target":   {"type": "STRING", "description": "For raise_window: text contained in the target window's title (e.g. a profile/account/page name)"},
+            },
+            "required": ["action"]
         }
     },
     {
@@ -1182,6 +1208,10 @@ class JarvisLive:
             if name == "open_app":
                 r = await loop.run_in_executor(None, lambda: open_app(parameters=args, response=None, player=self.ui))
                 result = r or f"Opened {args.get('app_name')}."
+
+            elif name == "window_control":
+                r = await loop.run_in_executor(None, lambda: window_control(parameters=args, player=self.ui))
+                result = r or "Done."
 
             elif name == "weather_report":
                 r = await loop.run_in_executor(None, lambda: weather_action(parameters=args, player=self.ui))
