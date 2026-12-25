@@ -8,6 +8,7 @@ import traceback
 from pathlib import Path
 
 import sounddevice as sd
+import numpy as np
 from google import genai
 from google.genai import types
 from ui import JarvisUI
@@ -1546,14 +1547,30 @@ class JarvisLive:
                     loop.call_soon_threadsafe(self._wake_up)
                 return
 
-            # feed the reactor a live audio level so the core pulses with the
-            # user's voice (and any sound the mic hears, incl. a playing song)
+            # feed the reactor a live level + the SYSTEM VISUALIZER a real
+            # waveform (oscilloscope) and FFT spectrum of the mic input, so the
+            # panel reflects actual audio (the user's voice / a playing song).
             try:
                 now_l = time.monotonic()
-                if now_l - self._lvl_sent_at > 0.04:          # ~25 fps
+                if now_l - self._lvl_sent_at > 0.045:         # ~22 fps
                     self._lvl_sent_at = now_l
-                    rms = float((indata.astype("float32") ** 2).mean()) ** 0.5
-                    self.ui.set_level(max(0.0, min(1.0, rms / 1800.0)))
+                    mono = indata[:, 0] if getattr(indata, "ndim", 1) > 1 else indata
+                    x    = mono.astype("float32") / 32768.0
+                    rms  = float((x ** 2).mean()) ** 0.5
+                    self.ui.set_level(max(0.0, min(1.0, rms * 18.0)))
+                    # oscilloscope: downsample to 64 points
+                    step = max(1, x.shape[0] // 64)
+                    wave = (x[::step][:64] * 2.4).clip(-1.0, 1.0).tolist()
+                    # spectrum: FFT magnitude → 28 log-spaced-ish bins (0..1)
+                    win  = x * np.hanning(x.shape[0])
+                    mag  = np.abs(np.fft.rfft(win))
+                    usable = mag[1:min(len(mag), 512)]        # drop DC, cap highs
+                    if usable.size:
+                        bins = np.array_split(usable, 28)
+                        spec = [float(min(1.0, b.mean() * 0.05)) for b in bins if b.size]
+                    else:
+                        spec = []
+                    self.ui.set_audio(wave, spec)
             except Exception:
                 pass
 

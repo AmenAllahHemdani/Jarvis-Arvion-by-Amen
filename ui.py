@@ -1912,33 +1912,51 @@ class ReactorView(QWidget):
 
 
 class SystemVisualizer(QWidget):
-    """SYSTEM VISUALIZER / REAL-TIME panel: a spectral sine wave, a live audio
-    bar meter (driven by the mic level), and a 3D wireframe radar cone — all
-    animated. Purely decorative telemetry, in the Stark-HUD cyan palette."""
+    """SYSTEM VISUALIZER / REAL-TIME panel, wired to real signals:
+      • top graph  — live oscilloscope of the mic waveform
+      • bottom bars — real FFT magnitude spectrum of the mic
+      • radar cone — sweep speed + glow scale with CPU load
+    Audio arrives via set_audio(waveform, spectrum); load via set_load(cpu)."""
+
+    N_BARS = 28
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMinimumHeight(150)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._t     = 0
-        self.level  = 0.0
-        self._lvl   = 0.0
-        self._bars  = [0.0] * 32
+        self._wave  = [0.0] * 64            # smoothed waveform (−1..1)
+        self._spec  = [0.0] * self.N_BARS   # smoothed FFT magnitudes (0..1)
+        self._cpu   = 0.0                    # 0..1 CPU load (drives the cone)
+        self._sweep = 0.0
         self._tmr = QTimer(self)
         self._tmr.timeout.connect(self._step)
-        self._tmr.start(50)
+        self._tmr.start(33)                 # ~30 fps
 
-    def set_level(self, v: float):
-        self.level = max(0.0, min(1.0, float(v)))
+    def set_audio(self, waveform, spectrum):
+        """Real mic data: waveform (list −1..1) + spectrum (list 0..1)."""
+        if waveform:
+            self._wave = [float(v) for v in waveform]
+        if spectrum:
+            n = self.N_BARS
+            s = list(spectrum)
+            # resample incoming spectrum to exactly N_BARS bins
+            if len(s) != n:
+                s = [s[int(i * len(s) / n)] for i in range(n)]
+            # smooth toward the new spectrum (snappy rise, slower fall)
+            for i in range(n):
+                tgt = max(0.0, min(1.0, float(s[i])))
+                self._spec[i] += (tgt - self._spec[i]) * (0.6 if tgt > self._spec[i] else 0.25)
+
+    def set_load(self, cpu: float):
+        self._cpu = max(0.0, min(1.0, float(cpu)))
 
     def _step(self):
         self._t += 1
-        self._lvl += (self.level - self._lvl) * 0.3
-        # scroll the audio bars, injecting the live level + a little shimmer
-        self._bars.pop(0)
-        base = 0.12 + self._lvl * 0.85
-        self._bars.append(max(0.02, min(1.0,
-            base * (0.6 + 0.4 * abs(math.sin(self._t * 0.5))) + random.uniform(-0.05, 0.05))))
+        # decay audio toward silence when no fresh frames arrive (muted/standby)
+        self._wave = [v * 0.90 for v in self._wave]
+        self._spec = [v * 0.90 for v in self._spec]
+        self._sweep += 0.03 + self._cpu * 0.12     # cone sweep speeds up under load
         self.update()
 
     def paintEvent(self, _):
@@ -1947,71 +1965,68 @@ class SystemVisualizer(QWidget):
         W, H = self.width(), self.height()
         p.fillRect(self.rect(), qcol(C.PANEL))
 
-        # two stacked graphs on the left, radar cone on the right
-        gap   = 8
+        gap    = 8
         left_w = int(W * 0.56)
         gx, gy, gw = 6, 6, left_w - 12
         row_h = (H - 12 - gap) / 2
 
-        # ── 1. spectral sine wave (top-left) ──
+        # ── 1. oscilloscope — real mic waveform ──
         r1 = QRectF(gx, gy, gw, row_h)
         p.setPen(QPen(qcol(C.BORDER), 1)); p.setBrush(QBrush(qcol(C.BG)))
         p.drawRoundedRect(r1, 3, 3)
         p.setClipRect(r1)
+        # zero line
         cyc = r1.center().y()
-        for layer, (amp, spd, a) in enumerate(
-                [(0.42, 0.11, 70), (0.30, 0.17, 150), (0.20, 0.25, 230)]):
-            p.setPen(QPen(qcol(C.PRI, a), 1.4 if layer == 2 else 1))
-            path_prev = None
-            steps = int(gw)
-            for i in range(steps + 1):
-                x = r1.left() + i
-                ph = i * 0.05 + self._t * spd
-                y = cyc - math.sin(ph) * (row_h * amp) * (0.5 + 0.9 * self._lvl) \
-                        - math.sin(ph * 0.4) * row_h * amp * 0.3
-                if path_prev is not None:
-                    p.drawLine(QPointF(path_prev[0], path_prev[1]), QPointF(x, y))
-                path_prev = (x, y)
+        p.setPen(QPen(qcol(C.PRI_DIM, 50), 1))
+        p.drawLine(QPointF(r1.left(), cyc), QPointF(r1.right(), cyc))
+        n = len(self._wave)
+        if n > 1:
+            p.setPen(QPen(qcol(C.PRI, 230), 1.4))
+            prev = None
+            for i, v in enumerate(self._wave):
+                x = r1.left() + gw * i / (n - 1)
+                y = cyc - v * (row_h * 0.46)
+                if prev is not None:
+                    p.drawLine(QPointF(prev[0], prev[1]), QPointF(x, y))
+                prev = (x, y)
         p.setClipping(False)
 
-        # ── 2. audio bar meter (bottom-left) ──
+        # ── 2. real FFT spectrum bars ──
         r2 = QRectF(gx, gy + row_h + gap, gw, row_h)
         p.setPen(QPen(qcol(C.BORDER), 1)); p.setBrush(QBrush(qcol(C.BG)))
         p.drawRoundedRect(r2, 3, 3)
-        n = len(self._bars)
-        bw = r2.width() / n
-        for i, v in enumerate(self._bars):
-            bh = v * (r2.height() - 6)
+        nb = len(self._spec)
+        bw = r2.width() / nb
+        for i, v in enumerate(self._spec):
+            bh = max(0.0, min(1.0, v)) * (r2.height() - 6)
             x = r2.left() + i * bw
             col = qcol(C.PRI) if v > 0.55 else qcol(C.PRI_DIM)
             p.fillRect(QRectF(x + 1, r2.bottom() - 3 - bh, bw - 2, bh), col)
 
-        # ── 3. 3D wireframe radar cone (right) ──
+        # ── 3. radar cone — brightness + sweep reflect CPU load ──
         rx0 = left_w + gap
         rw  = W - rx0 - 6
         ccx = rx0 + rw / 2
-        p.setPen(QPen(qcol(C.PRI_DIM, 180), 1))
         p.setBrush(Qt.BrushStyle.NoBrush)
         rings = 5
         top_y, bot_y = gy + 10, H - 14
+        glow = int(40 + self._cpu * 160)
         for i in range(rings):
             f = i / (rings - 1)
             ry = top_y + (bot_y - top_y) * f
             rr = (rw * 0.46) * (0.25 + 0.75 * f)
-            a = 90 + int(140 * f)
-            p.setPen(QPen(qcol(C.PRI, a), 1.3 if i == rings - 1 else 1))
+            a = 70 + int(130 * f) + int(self._cpu * 50)
+            p.setPen(QPen(qcol(C.PRI, min(255, a)), 1.3 if i == rings - 1 else 1))
             p.drawEllipse(QRectF(ccx - rr, ry - rr * 0.18, rr * 2, rr * 0.36))
-        # cone edges + sweep dot
-        p.setPen(QPen(qcol(C.PRI_DIM, 120), 1))
         topr = rw * 0.46 * 0.25
         botr = rw * 0.46
+        p.setPen(QPen(qcol(C.PRI_DIM, 120), 1))
         p.drawLine(QPointF(ccx - topr, top_y), QPointF(ccx - botr, bot_y))
         p.drawLine(QPointF(ccx + topr, top_y), QPointF(ccx + botr, bot_y))
-        sa = self._t * 0.08
-        sdx = ccx + math.cos(sa) * botr
-        sdy = bot_y + math.sin(sa) * botr * 0.18
-        p.setPen(Qt.PenStyle.NoPen); p.setBrush(QBrush(qcol(C.WHITE, 230)))
-        p.drawEllipse(QPointF(sdx, sdy), 2.4, 2.4)
+        sdx = ccx + math.cos(self._sweep) * botr
+        sdy = bot_y + math.sin(self._sweep) * botr * 0.18
+        p.setPen(Qt.PenStyle.NoPen); p.setBrush(QBrush(qcol(C.WHITE, min(255, 150 + glow))))
+        p.drawEllipse(QPointF(sdx, sdy), 2.6, 2.6)
 
 
 class MainWindow(QMainWindow):
@@ -2028,6 +2043,7 @@ class MainWindow(QMainWindow):
     _tool_sig   = pyqtSignal(str, bool, str) # tool name, ok?, detail — per-tool result
     _hotkey_sig = pyqtSignal()               # global summon hotkey pressed
     _level_sig  = pyqtSignal(float)          # live audio level 0..1 → reactor pulse
+    _audio_sig  = pyqtSignal(object, object) # (waveform, spectrum) → visualizer
 
     def __init__(self, face_path: str):
         super().__init__()
@@ -2091,6 +2107,7 @@ class MainWindow(QMainWindow):
         self._tool_sig.connect(self._on_tool)
         self._hotkey_sig.connect(self._on_hotkey)
         self._level_sig.connect(self._apply_level)
+        self._audio_sig.connect(self._apply_audio)
         self._state_sig.connect(self._apply_state)
         self._badge_sig.connect(self._apply_badge)
         self._offer_sig.connect(self._show_offer)
@@ -2547,7 +2564,19 @@ class MainWindow(QMainWindow):
             proc_count = len(psutil.pids())
             self._proc_lbl.setText(f"PROCESSES   {proc_count}")
         except Exception:
+            proc_count = None
             self._proc_lbl.setText("PROCESSES   --")
+
+        # SYSTEM VISUALIZER — real telemetry readouts + CPU-driven cone
+        try:
+            gpu_s = f"{gpu:.0f}%" if gpu >= 0 else "N/A"
+            tmp_s = f"{tmp:.0f}°C" if tmp >= 0 else "N/A"
+            self._viz_stat1.setText(f"CPU {cpu:.0f}%  ·  MEM {mem:.0f}%  ·  {net_str}")
+            self._viz_stat2.setText(
+                f"GPU {gpu_s}  ·  TMP {tmp_s}  ·  PROC {proc_count if proc_count is not None else '--'}")
+            self._sysviz.set_load(cpu / 100.0)
+        except Exception:
+            pass
 
         # Now Playing card (Spotify / Music / YouTube tab)
         if _nowplaying.title:
@@ -2904,13 +2933,13 @@ class MainWindow(QMainWindow):
         self._sysviz = SystemVisualizer()
         sv.addWidget(self._sysviz, 1)
         mrow = QHBoxLayout()
-        m1 = QLabel("SYS_A: 100%  |  SYS_B: OK  |  MOD_X: ACTV")
-        m1.setFont(QFont("Courier New", 7))
-        m1.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent; border: none;")
-        m2 = QLabel("STABLE · ENCRYPTED · QUANTUM SYNC")
-        m2.setFont(QFont("Courier New", 7))
-        m2.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent; border: none;")
-        mrow.addWidget(m1); mrow.addStretch(); mrow.addWidget(m2)
+        self._viz_stat1 = QLabel("CPU --  ·  MEM --  ·  NET --")
+        self._viz_stat1.setFont(QFont("Courier New", 7))
+        self._viz_stat1.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent; border: none;")
+        self._viz_stat2 = QLabel("GPU --  ·  TMP --  ·  PROC --")
+        self._viz_stat2.setFont(QFont("Courier New", 7))
+        self._viz_stat2.setStyleSheet(f"color: {C.PRI_DIM}; background: transparent; border: none;")
+        mrow.addWidget(self._viz_stat1); mrow.addStretch(); mrow.addWidget(self._viz_stat2)
         sv.addLayout(mrow)
         lay.addWidget(svp, 2)
         return w
@@ -3232,8 +3261,10 @@ class MainWindow(QMainWindow):
             self.hud.set_level(level)
         except Exception:
             pass
+
+    def _apply_audio(self, waveform, spectrum):
         try:
-            self._sysviz.set_level(level)
+            self._sysviz.set_audio(waveform, spectrum)
         except Exception:
             pass
 
@@ -3343,6 +3374,10 @@ class JarvisUI:
     def set_level(self, level: float):
         """Thread-safe: live audio level 0..1 → reactor core pulses with it."""
         self._win._level_sig.emit(float(level))
+
+    def set_audio(self, waveform, spectrum):
+        """Thread-safe: real mic waveform + FFT spectrum → SYSTEM VISUALIZER."""
+        self._win._audio_sig.emit(waveform, spectrum)
 
     def write_log(self, text: str):
         self._win._log_sig.emit(text)
