@@ -8,16 +8,61 @@
 #
 # Verified against WhatsApp 2.26.x (Electron) on macOS.
 
+import difflib
+import json
+import platform
 import re
 import subprocess
 import time
+from pathlib import Path
 
 try:
-    from actions.typing_utils import smart_write, smart_press
+    from actions.typing_utils import smart_write, smart_press, smart_hotkey
 except ImportError:
-    from typing_utils import smart_write, smart_press
+    from typing_utils import smart_write, smart_press, smart_hotkey
 
 _UNREAD_RE = re.compile(r",\s*(\d+)\s+unread.*$", re.I)
+_MOD = "command" if platform.system() == "Darwin" else "ctrl"
+_CONTACTS_PATH = Path(__file__).resolve().parent.parent / "config" / "contacts.json"
+
+
+def _known_contact_names() -> list:
+    """Names saved in config/contacts.json (for 'did you mean' suggestions)."""
+    try:
+        return list(json.loads(_CONTACTS_PATH.read_text(encoding="utf-8")).keys())
+    except Exception:
+        return []
+
+
+def _suggest(query: str, names: list, n: int = 3) -> str:
+    """Closest matching names → 'Did you mean X, or Y?' (empty if none close)."""
+    q = (query or "").strip().lower()
+    pool, seen = [], set()
+    for nm in names:
+        k = nm.strip().lower()
+        if k and k not in seen:
+            seen.add(k)
+            pool.append(nm.strip())
+    close = difflib.get_close_matches(q, [p.lower() for p in pool], n=n, cutoff=0.5)
+    # also catch substring matches difflib may miss (e.g. first names)
+    for p in pool:
+        pl = p.lower()
+        if (q in pl or any(w in pl for w in q.split() if len(w) >= 3)) \
+                and pl not in close:
+            close.append(pl)
+    # map back to original casing, keep order, cap at n
+    out, added = [], set()
+    for c in close:
+        for p in pool:
+            if p.lower() == c and p.lower() not in added:
+                out.append(p); added.add(p.lower()); break
+        if len(out) >= n:
+            break
+    if not out:
+        return ""
+    if len(out) == 1:
+        return f" Did you mean {out[0]}?"
+    return " Did you mean " + ", ".join(out[:-1]) + f", or {out[-1]}?"
 
 
 def split_message(text: str) -> list[str]:
@@ -142,6 +187,17 @@ class _WaApp:
                           max_hits=3)
         return boxes[-1] if boxes else None
 
+    def search_box(self):
+        """The 'Search or start new chat' field in the sidebar."""
+        fields = self.find(lambda e: self.a(e, "AXRole") == "AXTextField",
+                           max_hits=6)
+        for f in fields:
+            d = (_clean(self.a(f, "AXDescription")) + " "
+                 + _clean(str(self.a(f, "AXTitle") or ""))).lower()
+            if "search" in d:
+                return f
+        return fields[0] if fields else None
+
     def press(self, el) -> bool:
         try:
             return self._perform(el, "AXPress") == 0
@@ -234,6 +290,27 @@ def _ready_app(timeout_tries: int = 18):
     return app, rows
 
 
+def _search_and_reread(query: str):
+    """Type `query` into WhatsApp's search box — this finds a contact by NAME or
+    NUMBER even when it isn't in the recent chat list — then return (app, rows)
+    with the filtered results. Requires WhatsApp to be frontmost already."""
+    try:
+        app = _WaApp()
+        box = app.search_box()
+        if box is None:
+            return app, []
+        app.focus(box)
+        smart_hotkey(_MOD, "a")          # clear anything already in the box
+        smart_press("delete")
+        smart_write(query, interval=0.03)
+        time.sleep(1.1)                  # let WhatsApp filter the sidebar
+        app = _WaApp()                   # re-read the now-filtered tree
+        return app, app.chat_rows()
+    except Exception as e:
+        print(f"[WhatsApp] search-box fallback failed: {e}")
+        return None, []
+
+
 def list_unread() -> str:
     """Names + counts of chats with unread messages."""
     _, rows = _ready_app()
@@ -257,8 +334,17 @@ def read_chat(chat: str, limit: int = 8) -> str:
 
     hits = _match([(n, (el, sel)) for n, _r, el, sel in rows], chat)
     if not hits:
-        names = ", ".join(n for n, _r, _e, _s in rows[:10])
-        return f"NOTFOUND — '{chat}' not in recent chats: {names}"
+        # search box finds contacts by name OR number, even outside the recent list
+        s_app, srows = _search_and_reread(chat)
+        if srows:
+            app, rows = s_app, srows
+            hits = _match([(n, (el, sel)) for n, _r, el, sel in rows], chat)
+    if not hits:
+        allnames = [n for n, _r, _e, _s in rows] + _known_contact_names()
+        names = ", ".join(n for n, _r, _e, _s in rows[:10]) or "none visible"
+        sug = _suggest(chat, allnames)
+        return (f"NOTFOUND — no WhatsApp chat called '{chat}'.{sug} "
+                f"(recent chats: {names})")
     if len(hits) > 1:
         return "AMBIGUOUS:" + "|".join(n for n, _ in hits[:6])
 
@@ -351,8 +437,17 @@ def send_via_chat_list(receiver: str, message: str) -> str:
 
         hits = _match([(n, (el, sel)) for n, _r, el, sel in rows], receiver)
         if not hits:
-            names = ", ".join(n for n, _r, _e, _s in rows[:10])
-            return f"NOTFOUND — visible chats: {names}"
+            # search box finds contacts by name OR number, even outside recents
+            s_app, srows = _search_and_reread(receiver)
+            if srows:
+                app, rows = s_app, srows
+                hits = _match([(n, (el, sel)) for n, _r, el, sel in rows], receiver)
+        if not hits:
+            allnames = [n for n, _r, _e, _s in rows] + _known_contact_names()
+            names = ", ".join(n for n, _r, _e, _s in rows[:10]) or "none visible"
+            sug = _suggest(receiver, allnames)
+            return (f"NOTFOUND — no WhatsApp chat called '{receiver}'.{sug} "
+                    f"(visible chats: {names})")
         if len(hits) > 1:
             return "AMBIGUOUS:" + "|".join(n for n, _ in hits[:6])
 
