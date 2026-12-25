@@ -17,3 +17,5 @@ memory/local_media.json
 config/air_gestures.json
 config/ui_history.json
 config/contacts.json
+# Jarvis.app runtime log
+jarvis.log

@@ -1,0 +1,51 @@
+#!/bin/zsh
+# Jarvis.app — opens the Jarvis window directly, with NO Terminal window.
+#
+# This is a thin launcher around the real app: it runs the project's own
+# virtualenv Python on main.py, detached from any terminal. Because it's a
+# proper .app bundle, macOS attributes Microphone / Camera / Accessibility /
+# Screen-Recording permissions to "Jarvis" itself.
+#
+# Keep Jarvis.app inside the project folder (it finds the repo relative to
+# itself). To launch from the Dock or anywhere, make an *alias* of it.
+
+set -e
+
+SELF="${0:A}"                 # absolute path to this executable
+REPO="${SELF:h:h:h:h}"        # …/Jarvis.app/Contents/MacOS/Jarvis → repo root
+PY="$REPO/venv/bin/python"
+MAIN="$REPO/main.py"
+LOG="$REPO/jarvis.log"
+
+# ── already running? just say so (never two instances) ──
+if pgrep -f "venv/bin/python.*main\.py" >/dev/null 2>&1; then
+    osascript -e 'display notification "Jarvis is already running, sir." with title "Jarvis"' 2>/dev/null
+    exit 0
+fi
+
+# ── not set up yet? guide the user with a dialog (there is no terminal) ──
+if [[ ! -x "$PY" || ! -f "$MAIN" ]]; then
+    osascript <<'OSA' 2>/dev/null
+display dialog "Jarvis isn't set up yet, sir.
+
+Open Terminal in the project folder and run:
+
+    python3 -m venv venv
+    source venv/bin/activate
+    pip install -r requirements.txt
+    python setup.py
+
+Then double-click Jarvis again." with title "Jarvis — setup needed" buttons {"OK"} default button "OK" with icon caution
+OSA
+    exit 1
+fi
+
+cd "$REPO" || exit 1
+
+# Hand the GUI its bundle identity, then run the real app. Logs go to the file
+# (no terminal) so you can still inspect what happened.
+export JARVIS_BUNDLE=1
+{
+    echo "──── Jarvis launched $(date) ────"
+    exec "$PY" "$MAIN"
+} >>"$LOG" 2>&1

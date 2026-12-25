@@ -64,6 +64,17 @@ cp config/api_keys.example.json config/api_keys.json
 python main.py
 ```
 
+### Launch as a standalone app (macOS, no terminal)
+
+A double-clickable **`Jarvis.app`** ships in the repo. After the one-time setup
+above, just **double-click `Jarvis.app`** (in Finder) — it opens the Jarvis
+window directly, no terminal. First launch: right-click → **Open** once to clear
+Gatekeeper, then grant **Microphone / Accessibility / Screen Recording** to
+*Jarvis* when prompted. Drag it to the Dock (or make an alias) to launch from
+anywhere. It writes a `jarvis.log` and refuses to start a second instance.
+(It runs the project's own `venv`, so keep `Jarvis.app` inside the project
+folder.)
+
 ### Required keys (`config/api_keys.json`)
 
 | Key | Where to get it | Needed for |
