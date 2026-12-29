@@ -940,6 +940,7 @@ class JarvisLive:
         self._echo_checked_at  = 0.0
         self._speech_tail_until = 0.0
         self._lvl_sent_at      = 0.0        # throttle for reactor audio level
+        self._mic_floor        = 0.004      # adaptive mic noise-floor (RMS)
         self.ui.on_text_command = self._on_text_command
         # Global summon hotkey (⌃⌥J): wake Jarvis to listen without the wake word.
         try:
@@ -1634,12 +1635,22 @@ class JarvisLive:
                     usable = mag[1:min(len(mag), 512)]        # drop DC, cap highs
                     if usable.size:
                         bins = np.array_split(usable, 28)
-                        # perceptual (sqrt) scaling + noise gate + generous gain:
-                        # raw FFT magnitudes are tiny, so a flat linear gain made the
-                        # MIC IN bars barely move. This makes them clearly rise with
-                        # your voice while staying flat in silence.
+                        # ADAPTIVE noise floor: learn the ambient level, then only go
+                        # BIG when your voice clearly rises above it. Background noise
+                        # stays small (like before); speaking fills the bars.
+                        floor = self._mic_floor
+                        if rms < floor:                 # quiet → track down fast
+                            floor = 0.30 * rms + 0.70 * floor
+                        else:                           # noisy → creep up slowly
+                            floor = 0.0025 * rms + 0.9975 * floor
+                        self._mic_floor = max(floor, 1e-4)
+                        ratio = rms / self._mic_floor   # how far above ambient
+                        g = (ratio - 2.5) / (6.0 - 2.5)             # 2.5x floor→start
+                        g = 0.0 if g < 0.0 else (1.0 if g > 1.0 else g)
+                        g = g * g * (3.0 - 2.0 * g)                  # smoothstep
+                        gain = 0.20 + g * 6.0           # noise→0.2 (tiny), speech→6.2
                         spec = [float(min(1.0,
-                                    (max(0.0, float(b.mean()) - 0.0010)) ** 0.5 * 5.0))
+                                    (max(0.0, float(b.mean()) - 0.0010)) ** 0.5 * gain))
                                 for b in bins if b.size]
                     else:
                         spec = []
