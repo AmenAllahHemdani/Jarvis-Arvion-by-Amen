@@ -119,13 +119,16 @@ headphones anytime to return to normal (full volume-key control).
 ### Talk to Jarvis from your phone (same Wi-Fi)
 
 While Jarvis runs on the Mac, tap **📱 PHONE** in the HUD to show a QR code.
-**Scan it with your phone** (on the same Wi-Fi) to open a little web page — speak
-(your phone keyboard's 🎤 dictation, or the in-page mic button where supported) or
-type, and the command runs **on the Mac** with full tool access; the reply is shown
-and spoken back on the phone. The link is **token-gated** (only someone with the
-exact URL can drive your Mac) — keep it private, and it only works on your local
-network. (The URL/token live in `config/api_keys.json` as `phone_token` /
-`phone_port`.)
+**Scan it with your phone** (same Wi-Fi) → the page opens over **HTTPS** (a
+self-signed cert, so accept the one-time "proceed/advanced" security warning —
+required for the browser to grant the mic). Then tap **TAP TO LISTEN** and just
+**talk, hands-free** — it keeps transcribing and sending, pausing the mic while
+Jarvis speaks. You can also use your keyboard's 🎤 dictation or type. Commands run
+**on the Mac** with full tool access; replies are shown and spoken on the phone.
+Continuous listening works best on Android Chrome; on iOS you may need to re-tap.
+The link is **token-gated** (only someone with the exact URL can drive your Mac) —
+keep it private; local network only. (`phone_token` / `phone_port` live in
+`config/api_keys.json`.)
 
 ## Talk to him
 
