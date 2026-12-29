@@ -39,6 +39,7 @@ from actions.send_message      import send_message
 from actions.reminder          import reminder
 from actions.computer_settings import computer_settings
 from actions.window_control    import window_control
+from actions.video_generator   import generate_video
 from actions.screen_processor  import screen_process
 from actions.youtube_video     import youtube_video
 from actions.desktop           import desktop_control
@@ -195,6 +196,27 @@ TOOL_DECLARATIONS = [
                 "target":   {"type": "STRING", "description": "For raise_window: text contained in the target window's title (e.g. a profile/account/page name)"},
             },
             "required": ["action"]
+        }
+    },
+    {
+        "name": "generate_video",
+        "description": (
+            "Generate a short AI VIDEO from a text description using Google Veo. "
+            "Use when the user asks to 'make/create/generate a video of …', 'make "
+            "me a clip of …', 'animate …'. Write a vivid, detailed prompt yourself "
+            "(scene, subject, action, camera, style, lighting). Takes 1-3 minutes "
+            "and saves the mp4 to Downloads, then opens it. Tell the user it will "
+            "take a minute before calling. (This spends the user's Google quota.)"
+        ),
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "prompt":          {"type": "STRING", "description": "Detailed description of the video to generate"},
+                "aspect_ratio":    {"type": "STRING", "description": "16:9 (default) or 9:16 for vertical"},
+                "duration_seconds":{"type": "INTEGER", "description": "Clip length in seconds (optional)"},
+                "negative_prompt": {"type": "STRING", "description": "What to avoid (optional)"},
+            },
+            "required": ["prompt"]
         }
     },
     {
@@ -1234,6 +1256,10 @@ class JarvisLive:
 
             elif name == "window_control":
                 r = await loop.run_in_executor(None, lambda: window_control(parameters=args, player=self.ui))
+                result = r or "Done."
+
+            elif name == "generate_video":
+                r = await loop.run_in_executor(None, lambda: generate_video(parameters=args, player=self.ui))
                 result = r or "Done."
 
             elif name == "weather_report":

@@ -2446,6 +2446,8 @@ class MainWindow(QMainWindow):
                 self._form_whatsapp()
             elif payload == "email":
                 self._form_email()
+            elif payload == "video":
+                self._form_video()
             return
         if kind == "local":
             self._run_macro(payload)
@@ -2552,6 +2554,18 @@ class MainWindow(QMainWindow):
             parts.append(f"with subject '{vals['subject']}'")
         parts.append(f"saying: {vals['body']}")
         self._run_command("cmd", " ".join(parts))
+
+    def _form_video(self):
+        vals = self._param_form("Generate video (Veo)", [
+            ("Describe the video", "prompt", "e.g. a drone shot over a neon city at night", True),
+            ("Aspect  (16:9 or 9:16)", "aspect", "16:9", False),
+        ])
+        if not vals or not vals.get("prompt"):
+            return
+        cmd = f"generate a video of: {vals['prompt']}"
+        if vals.get("aspect"):
+            cmd += f" (aspect ratio {vals['aspect']})"
+        self._run_command("cmd", cmd)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -2833,6 +2847,7 @@ class MainWindow(QMainWindow):
                 ("▶", "YouTube",   "cmd",  "play a song on youtube"),
                 ("≣", "Media Hist","cmd",  "show my media history"),
                 ("♪", "Local Med", "cmd",  "play my local media"),
+                ("🎬", "Gen Video", "form", "video"),
             ]),
             ("DEV", "DEV & TASKS", [
                 ("⌨", "Code",      "cmd",  "help me with some code"),
