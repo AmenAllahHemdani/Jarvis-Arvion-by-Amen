@@ -3449,18 +3449,21 @@ class MainWindow(QMainWindow):
             msg.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
             v.addWidget(msg)
         else:
-            # QR (segno → PNG → QPixmap); falls back to URL text if segno is missing
+            # QR (segno → PNG → QPixmap); falls back to URL text if segno is missing.
+            # Plain BLACK-on-WHITE with a proper quiet zone — colored/inverted QRs
+            # fail on most phone cameras.
             qr_shown = False
             try:
                 import io, segno
                 buf = io.BytesIO()
-                segno.make(url, error="m").save(buf, kind="png", scale=6, border=2,
-                                                dark="00e5ff", light="04080f")
+                segno.make(url, error="m").save(buf, kind="png", scale=10, border=4,
+                                                dark="#000000", light="#ffffff")
                 pix = QPixmap()
                 if pix.loadFromData(buf.getvalue()):
                     lbl = QLabel(); lbl.setPixmap(pix)
+                    lbl.setFixedSize(pix.width(), pix.height())
                     lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                    lbl.setStyleSheet("background: transparent;")
+                    lbl.setStyleSheet("background: #ffffff; padding: 0;")
                     v.addWidget(lbl, alignment=Qt.AlignmentFlag.AlignCenter)
                     qr_shown = True
             except Exception as e:
