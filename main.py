@@ -967,6 +967,14 @@ class JarvisLive:
         self._speech_tail_until = 0.0
         self._lvl_sent_at      = 0.0        # throttle for reactor audio level
         self._mic_floor        = 0.004      # adaptive mic noise-floor (RMS)
+        # Far-field boost: amplify the mic so Jarvis hears you from across the room.
+        # Set "mic_gain" in config/api_keys.json (1.0 = off; try 3-5 for ~2 m).
+        try:
+            self._mic_gain = float(json.loads(
+                API_CONFIG_PATH.read_text(encoding="utf-8")).get("mic_gain", 1.0))
+        except Exception:
+            self._mic_gain = 1.0
+        self._mic_gain = max(1.0, min(12.0, self._mic_gain))   # clamp to a sane range
         self.ui.on_text_command = self._on_text_command
         # Global summon hotkey (⌃⌥J): wake Jarvis to listen without the wake word.
         try:
@@ -1639,6 +1647,12 @@ class JarvisLive:
                    "preroll": collections.deque(maxlen=6)}
 
         def callback(indata, frames, time_info, status):
+            # Far-field boost: amplify distant/quiet speech (with clip protection)
+            # so Gemini's voice detector actually hears you from across the room.
+            if self._mic_gain != 1.0:
+                indata = np.clip(indata.astype(np.int32) * self._mic_gain,
+                                 -32768, 32767).astype(np.int16)
+
             # standby: analyse locally for "hey Jarvis", stream nothing
             if not self._is_awake():
                 if self._wake_detector.feed(indata.copy()):
