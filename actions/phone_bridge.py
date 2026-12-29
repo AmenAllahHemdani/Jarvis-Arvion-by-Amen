@@ -35,6 +35,14 @@ _reply_box = {"text": ""}
 def set_app(jarvis) -> None:
     global _app
     _app = jarvis
+    # The server usually starts BEFORE the app exists, so push the URL to the HUD
+    # here too (once both are ready) — otherwise the 📱 PHONE QR stays empty.
+    try:
+        if _server is not None and jarvis is not None and getattr(jarvis, "ui", None) \
+                and hasattr(jarvis.ui, "set_phone_url"):
+            jarvis.ui.set_phone_url(phone_url())
+    except Exception:
+        pass
 
 
 def _cfg() -> dict:

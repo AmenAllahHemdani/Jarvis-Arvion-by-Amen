@@ -3426,6 +3426,12 @@ class MainWindow(QMainWindow):
         """Show the phone pairing QR + URL (scan to talk to Jarvis from your phone)."""
         from PyQt6.QtWidgets import QDialog
         url = getattr(self, "_phone_url", "")
+        if not url:                      # ask the bridge directly if not pushed yet
+            try:
+                from actions.phone_bridge import phone_url as _pu
+                url = _pu()
+            except Exception:
+                url = ""
         dlg = QDialog(self)
         dlg.setWindowTitle("Phone link")
         dlg.setStyleSheet(f"QDialog {{ background: {C.PANEL}; }} QLabel {{ color: {C.TEXT}; }}")
