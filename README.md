@@ -116,6 +116,17 @@ Skip all this and AUDIO OUT simply stays flat; the **MIC IN** spectrum (your
 voice) and everything else work without it. Switch output back to your plain
 headphones anytime to return to normal (full volume-key control).
 
+### Talk to Jarvis from your phone (same Wi-Fi)
+
+While Jarvis runs on the Mac, tap **📱 PHONE** in the HUD to show a QR code.
+**Scan it with your phone** (on the same Wi-Fi) to open a little web page — speak
+(your phone keyboard's 🎤 dictation, or the in-page mic button where supported) or
+type, and the command runs **on the Mac** with full tool access; the reply is shown
+and spoken back on the phone. The link is **token-gated** (only someone with the
+exact URL can drive your Mac) — keep it private, and it only works on your local
+network. (The URL/token live in `config/api_keys.json` as `phone_token` /
+`phone_port`.)
+
 ## Talk to him
 
 > "Open Teams" · "Close Chrome" · "What apps are open?"

@@ -1928,6 +1928,11 @@ class JarvisLive:
                                     app_bridge.on_turn_output(full_out)
                                 except Exception:
                                     pass
+                                try:
+                                    from actions import phone_bridge
+                                    phone_bridge.on_turn_output(full_out)
+                                except Exception:
+                                    pass
                             out_buf = []
 
                             if full_in and len(full_in) > 5:
@@ -2153,6 +2158,11 @@ def main():
         except Exception:
             pass
         try:
+            from actions import phone_bridge
+            phone_bridge.set_app(jarvis)
+        except Exception:
+            pass
+        try:
             asyncio.run(jarvis.run())
         except KeyboardInterrupt:
             print("\n🔴 Shutting down...")
@@ -2168,4 +2178,6 @@ if __name__ == "__main__":
     start_telegram_bridge()
     from actions.app_bridge import start_app_bridge
     start_app_bridge()
+    from actions.phone_bridge import start_phone_bridge
+    start_phone_bridge()
     main()

@@ -2082,6 +2082,7 @@ class MainWindow(QMainWindow):
     _level_sig  = pyqtSignal(float)          # live audio level 0..1 → reactor pulse
     _audio_sig  = pyqtSignal(object, object) # (waveform, spectrum) → MIC IN
     _outaud_sig = pyqtSignal(object, float)  # (waveform, level) → AUDIO OUT (BlackHole)
+    _phone_sig  = pyqtSignal(str)            # phone-bridge URL → HUD pairing (QR)
 
     def __init__(self, face_path: str):
         super().__init__()
@@ -2159,6 +2160,8 @@ class MainWindow(QMainWindow):
         self._level_sig.connect(self._apply_level)
         self._audio_sig.connect(self._apply_audio)
         self._outaud_sig.connect(self._apply_output_audio)
+        self._phone_url = ""
+        self._phone_sig.connect(self._apply_phone_url)
         self._state_sig.connect(self._apply_state)
         self._badge_sig.connect(self._apply_badge)
         self._offer_sig.connect(self._show_offer)
@@ -3249,6 +3252,7 @@ class MainWindow(QMainWindow):
                 f" border: 1px solid {C.BORDER}; border-radius: 3px; padding: 0 8px; }}"
                 f"QPushButton:hover {{ color: {C.PRI}; border: 1px solid {C.BORDER_B}; }}")
             b.clicked.connect(slot); lay.addWidget(b); return b
+        _util("📱 PHONE", self._show_phone_dialog)
         _util("⛶ FULLSCREEN", self._toggle_fullscreen)
         _util("⚙ SETTINGS · API KEYS", lambda: self._show_setup(editing=True))
         return w
@@ -3415,6 +3419,75 @@ class MainWindow(QMainWindow):
         except Exception:
             pass
 
+    def _apply_phone_url(self, url: str):
+        self._phone_url = url or ""
+
+    def _show_phone_dialog(self):
+        """Show the phone pairing QR + URL (scan to talk to Jarvis from your phone)."""
+        from PyQt6.QtWidgets import QDialog
+        url = getattr(self, "_phone_url", "")
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Phone link")
+        dlg.setStyleSheet(f"QDialog {{ background: {C.PANEL}; }} QLabel {{ color: {C.TEXT}; }}")
+        v = QVBoxLayout(dlg); v.setContentsMargins(18, 16, 18, 16); v.setSpacing(10)
+
+        hdr = QLabel("📱  TALK TO JARVIS FROM YOUR PHONE")
+        hdr.setFont(QFont("Courier New", 10, QFont.Weight.Bold))
+        hdr.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+        v.addWidget(hdr)
+
+        if not url:
+            msg = QLabel("Phone link isn't ready yet — start the full app (not offscreen),\n"
+                         "connect your phone to the same Wi-Fi, and reopen this.")
+            msg.setFont(QFont("Courier New", 9))
+            msg.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
+            v.addWidget(msg)
+        else:
+            # QR (segno → PNG → QPixmap); falls back to URL text if segno is missing
+            qr_shown = False
+            try:
+                import io, segno
+                buf = io.BytesIO()
+                segno.make(url, error="m").save(buf, kind="png", scale=6, border=2,
+                                                dark="00e5ff", light="04080f")
+                pix = QPixmap()
+                if pix.loadFromData(buf.getvalue()):
+                    lbl = QLabel(); lbl.setPixmap(pix)
+                    lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                    lbl.setStyleSheet("background: transparent;")
+                    v.addWidget(lbl, alignment=Qt.AlignmentFlag.AlignCenter)
+                    qr_shown = True
+            except Exception as e:
+                print(f"[UI] QR render failed: {e}")
+            tip = QLabel("Scan with your phone camera (same Wi-Fi)," if qr_shown
+                         else "Open this on your phone (same Wi-Fi):")
+            tip.setFont(QFont("Courier New", 8))
+            tip.setStyleSheet(f"color: {C.TEXT_MED}; background: transparent;")
+            tip.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            v.addWidget(tip)
+            link = QLabel(url)
+            link.setFont(QFont("Courier New", 8))
+            link.setStyleSheet(f"color: {C.PRI_DIM}; background: {C.BG};"
+                               f" border: 1px solid {C.BORDER}; border-radius: 4px; padding: 6px;")
+            link.setWordWrap(True)
+            link.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            v.addWidget(link)
+            warn = QLabel("Anyone with this link on your network can control this Mac — "
+                          "keep it private.")
+            warn.setFont(QFont("Courier New", 7)); warn.setWordWrap(True)
+            warn.setStyleSheet(f"color: {C.ACC}; background: transparent;")
+            v.addWidget(warn)
+
+        close = QPushButton("CLOSE")
+        close.setFixedHeight(28); close.setFont(QFont("Courier New", 8))
+        close.setCursor(Qt.CursorShape.PointingHandCursor)
+        close.setStyleSheet(
+            f"QPushButton {{ background: {C.PRI_DIM}; color: {C.WHITE}; border: 1px solid {C.PRI};"
+            f" border-radius: 4px; padding: 0 16px; }} QPushButton:hover {{ background: {C.PRI}; }}")
+        close.clicked.connect(dlg.accept)
+        v.addWidget(close, alignment=Qt.AlignmentFlag.AlignRight)
+        dlg.exec()
+
     def _check_config(self) -> bool:
         if not API_FILE.exists(): return False
         try:
@@ -3563,6 +3636,10 @@ class JarvisUI:
     def set_audio(self, waveform, spectrum):
         """Thread-safe: real mic waveform + FFT spectrum → MIC IN graph."""
         self._emit("_audio_sig", waveform, spectrum)
+
+    def set_phone_url(self, url: str):
+        """Thread-safe: phone-bridge URL → HUD (shown as a QR in the 📱 PHONE dialog)."""
+        self._emit("_phone_sig", str(url))
 
     def set_output_audio(self, waveform, level):
         """Thread-safe: real captured system-OUTPUT waveform + level (BlackHole)

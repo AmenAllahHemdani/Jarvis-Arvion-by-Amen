@@ -11,6 +11,7 @@ duckduckgo-search
 playwright
 pyautogui
 pynput                                         # global summon hotkey (⌃⌥J) — needs macOS Accessibility permission
+segno                                          # QR code for the phone bridge (pure-python, no deps)
 pyperclip
 pygetwindow
 opencv-python
