@@ -25,6 +25,7 @@ _token   = ""
 _port    = 8765
 _server  = None
 _started = False
+_scheme  = "http"          # becomes "https" once TLS is set up (needed for mic)
 
 # single pending phone request → next assistant turn is its reply
 _pending   = {"active": False}
@@ -59,6 +60,39 @@ def _save_token(tok: str) -> None:
         _CFG.write_text(json.dumps(d, indent=2), encoding="utf-8")
     except Exception:
         pass
+
+
+def _ensure_cert(ip: str):
+    """Self-signed cert (cached in config/) so the page is served over HTTPS —
+    required for the phone browser to grant microphone access. Regenerates if the
+    LAN IP changed. Returns (cert_path, key_path) or (None, None)."""
+    import subprocess
+    cfg_dir = _BASE / "config"
+    cert = cfg_dir / "jarvis_cert.pem"
+    key  = cfg_dir / "jarvis_key.pem"
+    meta = cfg_dir / "jarvis_cert_ip.txt"
+    try:
+        if cert.exists() and key.exists() and meta.exists() \
+                and meta.read_text().strip() == ip:
+            return cert, key
+    except Exception:
+        pass
+    base = ["openssl", "req", "-x509", "-newkey", "rsa:2048",
+            "-keyout", str(key), "-out", str(cert), "-days", "825", "-nodes",
+            "-subj", "/CN=JARVIS"]
+    for extra in ([f"subjectAltName=IP:{ip},DNS:localhost"], None):
+        cmd = base + (["-addext", "subjectAltName=IP:%s,DNS:localhost" % ip] if extra else [])
+        try:
+            r = subprocess.run(cmd, capture_output=True, timeout=30)
+            if r.returncode == 0 and cert.exists() and key.exists():
+                try:
+                    meta.write_text(ip)
+                except Exception:
+                    pass
+                return cert, key
+        except Exception as e:
+            print(f"[PhoneBridge] cert gen attempt failed: {e}")
+    return None, None
 
 
 def _lan_ip() -> str:
@@ -124,23 +158,34 @@ _PAGE = """<!doctype html><html lang=en><head>
  input:focus{outline:none;border-color:var(--pri)}
  button{border:none;border-radius:10px;font-size:16px;font-weight:700;padding:0 16px;color:#04080f;background:var(--pri)}
  button:active{opacity:.7}
- #mic{background:var(--dim);color:#fff;min-width:54px}
- #mic.on{background:#ff315b;color:#fff}
+ #listen{display:block;width:calc(100% - 24px);margin:10px 12px 0;padding:16px;font-size:17px;
+         border-radius:12px;background:var(--dim);color:#fff}
+ #listen.on{background:#ff315b}
  .hide{display:none}
 </style></head><body>
-<header>⬡ J.A.R.V.I.S — REMOTE<small>speak or type — it runs on your Mac</small></header>
+<header>⬡ J.A.R.V.I.S — REMOTE<small>tap LISTEN, then just talk — it runs on your Mac</small></header>
 <div id=log></div>
+<button type=button id=listen>🎙  TAP TO LISTEN</button>
 <form id=f>
- <button type=button id=mic title="hold to talk">🎙</button>
- <input id=t placeholder="Speak (keyboard 🎤) or type a command…" autocomplete=off>
+ <input id=t placeholder="…or type a command" autocomplete=off>
  <button type=submit>▸</button>
 </form>
 <script>
 const TOKEN=new URLSearchParams(location.search).get('t')||'';
-const log=document.getElementById('log'),inp=document.getElementById('t'),f=document.getElementById('f'),mic=document.getElementById('mic');
+const log=document.getElementById('log'),inp=document.getElementById('t'),f=document.getElementById('f'),lb=document.getElementById('listen');
 function add(cls,txt){const d=document.createElement('div');d.className='msg '+cls;d.textContent=txt;log.appendChild(d);log.scrollTop=log.scrollHeight;return d;}
-function speak(t){try{const u=new SpeechSynthesisUtterance(t);u.rate=1.0;speechSynthesis.speak(u);}catch(e){}}
 add('sys','Connected. At your service, sir.');
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let listening=false,speaking=false,rec=null;
+function setLb(){lb.textContent=listening?'●  LISTENING…  (tap to stop)':'🎙  TAP TO LISTEN';lb.classList.toggle('on',listening);}
+function speak(t){
+  try{
+    if(rec&&listening){speaking=true;try{rec.stop();}catch(e){}}       // pause mic while talking (no echo)
+    const u=new SpeechSynthesisUtterance(t);u.rate=1.0;
+    u.onend=u.onerror=()=>{speaking=false;if(listening){try{rec.start();}catch(e){}}};
+    speechSynthesis.speak(u);
+  }catch(e){speaking=false;}
+}
 async function send(text){
   text=(text||'').trim(); if(!text)return;
   add('you',text); inp.value='';
@@ -153,15 +198,17 @@ async function send(text){
   }catch(e){w.textContent='⚠ cannot reach the Mac ('+e+')';}
 }
 f.addEventListener('submit',e=>{e.preventDefault();send(inp.value);});
-// optional live speech recognition (where the browser supports it + secure ctx)
-const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-if(SR){let rec=new SR();rec.lang=navigator.language||'en-US';rec.interimResults=false;rec.continuous=false;
- let listening=false;
- rec.onresult=e=>{const t=e.results[0][0].transcript;inp.value=t;send(t);};
- rec.onend=()=>{listening=false;mic.classList.remove('on');};
- rec.onerror=()=>{listening=false;mic.classList.remove('on');};
- mic.addEventListener('click',()=>{if(listening){rec.stop();return;}try{rec.start();listening=true;mic.classList.add('on');}catch(e){}});
-}else{mic.classList.add('hide');inp.placeholder='Tap 🎤 on your keyboard to speak, or type…';}
+if(SR){
+  rec=new SR();rec.lang=navigator.language||'en-US';rec.continuous=true;rec.interimResults=false;
+  rec.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++){if(e.results[i].isFinal){const t=e.results[i][0].transcript.trim();if(t)send(t);}}};
+  rec.onerror=ev=>{if(ev.error==='not-allowed'||ev.error==='service-not-allowed'){listening=false;setLb();
+    add('sys','Mic blocked — accept the security warning, allow the microphone, then tap LISTEN again.');}};
+  rec.onend=()=>{if(listening&&!speaking){try{rec.start();}catch(e){}}};   // auto-restart = continuous
+  lb.onclick=()=>{listening=!listening;setLb();if(listening){try{rec.start();}catch(e){}}else{try{rec.stop();}catch(e){}}};
+}else{
+  lb.classList.add('hide');inp.placeholder='Tap 🎤 on your keyboard to speak, or type…';
+  add('sys','Live listening needs Chrome/Safari over https — use the keyboard 🎤 or type.');
+}
 </script></body></html>"""
 
 
@@ -247,9 +294,23 @@ def start_phone_bridge() -> None:
             print("[PhoneBridge] ⚠️ could not bind a port — phone bridge off.")
             return
         ip = _lan_ip()
-        url = f"http://{ip}:{_server.server_address[1]}/?t={_token}"
+        # HTTPS so the phone browser allows the microphone (auto-listening).
+        global _scheme
+        cert, key = _ensure_cert(ip)
+        if cert and key:
+            try:
+                import ssl
+                ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                ctx.load_cert_chain(str(cert), str(key))
+                _server.socket = ctx.wrap_socket(_server.socket, server_side=True)
+                _scheme = "https"
+            except Exception as e:
+                print(f"[PhoneBridge] TLS off ({e}) — mic needs https; typing still works.")
+        url = f"{_scheme}://{ip}:{_server.server_address[1]}/?t={_token}"
         print("\n[PhoneBridge] 📱 Talk to JARVIS from your phone (same Wi-Fi):")
-        print(f"[PhoneBridge]    {url}\n")
+        print(f"[PhoneBridge]    {url}")
+        if _scheme == "https":
+            print("[PhoneBridge]    (self-signed cert — tap 'proceed/advanced' once to accept)\n")
         try:
             if _app is not None and getattr(_app, "ui", None):
                 _app.ui.write_log("SYS: Phone link ready — tap 📱 PHONE to scan the QR.")
@@ -270,4 +331,4 @@ def phone_url() -> str:
     """Current phone URL (for showing in the UI), or '' if not started."""
     if _server is None or not _token:
         return ""
-    return f"http://{_lan_ip()}:{_server.server_address[1]}/?t={_token}"
+    return f"{_scheme}://{_lan_ip()}:{_server.server_address[1]}/?t={_token}"

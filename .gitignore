@@ -19,3 +19,8 @@ config/ui_history.json
 config/contacts.json
 # Jarvis.app runtime log
 jarvis.log
+
+# phone bridge self-signed cert (local only, private)
+config/jarvis_cert.pem
+config/jarvis_key.pem
+config/jarvis_cert_ip.txt
