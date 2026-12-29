@@ -125,9 +125,30 @@ def generate_video(parameters: dict = None, response=None, player=None,
     except Exception as e:
         msg = str(e)
         low = msg.lower()
-        if any(k in low for k in ("quota", "billing", "permission", "403",
-                                  "not found", "404", "unauthor")):
-            return (f"Veo rejected the request: {msg[:180]}. Your API key may not "
-                    f"have Veo access / billing enabled, or the model name is wrong "
-                    f"(set 'veo_model' in config, e.g. 'veo-2.0-generate-001').")
+        if any(k in low for k in ("not found", "404")):
+            avail = _list_video_models(api_key)
+            hint = (f" Video models on your key: {avail}." if avail
+                    else " No video models are available on this key.")
+            return (f"Model '{model}' isn't available on your Google key.{hint} "
+                    f"Set 'veo_model' in config/api_keys.json to a model you have, "
+                    f"or use a key with Veo enabled.")
+        if any(k in low for k in ("quota", "billing", "permission", "403", "unauthor")):
+            return (f"Veo rejected the request: {msg[:180]}. Your key may not have "
+                    f"Veo access / billing enabled.")
         return f"Video generation failed: {msg[:220]}"
+
+
+def _list_video_models(api_key: str) -> str:
+    """Names of models on this key whose description mentions video (for hints)."""
+    try:
+        from google import genai
+        client = genai.Client(api_key=api_key)
+        out = []
+        for m in client.models.list():
+            desc = (getattr(m, "description", "") or "").lower()
+            name = getattr(m, "name", "")
+            if "video" in desc or "veo" in name.lower() or "genie" in name.lower():
+                out.append(name.replace("models/", ""))
+        return ", ".join(out)
+    except Exception:
+        return ""
