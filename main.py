@@ -1634,7 +1634,13 @@ class JarvisLive:
                     usable = mag[1:min(len(mag), 512)]        # drop DC, cap highs
                     if usable.size:
                         bins = np.array_split(usable, 28)
-                        spec = [float(min(1.0, b.mean() * 0.05)) for b in bins if b.size]
+                        # perceptual (sqrt) scaling + noise gate + generous gain:
+                        # raw FFT magnitudes are tiny, so a flat linear gain made the
+                        # MIC IN bars barely move. This makes them clearly rise with
+                        # your voice while staying flat in silence.
+                        spec = [float(min(1.0,
+                                    (max(0.0, float(b.mean()) - 0.0010)) ** 0.5 * 5.0))
+                                for b in bins if b.size]
                     else:
                         spec = []
                     self.ui.set_audio(wave, spec)
