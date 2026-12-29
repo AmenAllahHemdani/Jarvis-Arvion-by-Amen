@@ -23,6 +23,10 @@ from PyQt6.QtGui import (
     QFontDatabase, QKeySequence, QLinearGradient, QPainter, QPainterPath, QPen,
     QPixmap, QPolygonF, QRadialGradient, QShortcut,
 )
+try:
+    from PyQt6 import sip
+except Exception:                 # pragma: no cover
+    sip = None
 from PyQt6.QtWidgets import (
     QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
     QLineEdit, QMainWindow, QPushButton, QScrollArea, QSizePolicy, QTextEdit,
@@ -3468,16 +3472,31 @@ class JarvisUI:
 
     @property
     def muted(self) -> bool:
-        return self._win._muted
+        if not self._alive():
+            return False
+        try:
+            return self._win._muted
+        except RuntimeError:
+            return False
 
     @muted.setter
     def muted(self, v: bool):
-        if v != self._win._muted:
-            self._win._toggle_mute()
+        if not self._alive():
+            return
+        try:
+            if v != self._win._muted:
+                self._win._toggle_mute()
+        except RuntimeError:
+            pass
 
     @property
     def current_file(self) -> str | None:
-        return self._win._drop_zone.current_file()
+        if not self._alive():
+            return None
+        try:
+            return self._win._drop_zone.current_file()
+        except RuntimeError:
+            return None
 
     @property
     def on_text_command(self):
@@ -3496,67 +3515,99 @@ class JarvisUI:
         """Callback fired when the global summon hotkey (⌃⌥J) is pressed."""
         self._win.on_hotkey = cb
 
+    def _alive(self) -> bool:
+        """False once the Qt window is destroyed (e.g. Jarvis is closing)."""
+        win = getattr(self, "_win", None)
+        if win is None:
+            return False
+        if sip is not None:
+            try:
+                return not sip.isdeleted(win)
+            except Exception:
+                return False
+        return True
+
+    def _emit(self, signame: str, *args):
+        """Emit a MainWindow signal safely. No-op if the window is gone, so the
+        background async loop can't crash with 'wrapped C/C++ object of type
+        MainWindow has been deleted' while Jarvis is shutting down."""
+        if not self._alive():
+            return
+        try:
+            getattr(self._win, signame).emit(*args)
+        except RuntimeError:
+            pass   # window torn down mid-call during shutdown
+
     def set_state(self, state: str):
-        self._win._state_sig.emit(state)
+        self._emit("_state_sig", state)
 
     def set_level(self, level: float):
         """Thread-safe: live audio level 0..1 → reactor core pulses with it."""
-        self._win._level_sig.emit(float(level))
+        self._emit("_level_sig", float(level))
 
     def set_audio(self, waveform, spectrum):
         """Thread-safe: real mic waveform + FFT spectrum → MIC IN graph."""
-        self._win._audio_sig.emit(waveform, spectrum)
+        self._emit("_audio_sig", waveform, spectrum)
 
     def set_output_audio(self, waveform, level):
         """Thread-safe: real captured system-OUTPUT waveform + level (BlackHole)
         → AUDIO OUT graph + reactor core."""
-        self._win._outaud_sig.emit(waveform, float(level))
+        self._emit("_outaud_sig", waveform, float(level))
 
     def write_log(self, text: str):
-        self._win._log_sig.emit(text)
+        self._emit("_log_sig", text)
 
     def log_tool(self, tool: str, ok: bool, detail: str = ""):
         """Thread-safe: record a per-tool result (✓/✗) in the activity log and,
         on failure, surface the ↻ RETRY LAST button."""
-        self._win._tool_sig.emit(str(tool), bool(ok), str(detail)[:80])
+        self._emit("_tool_sig", str(tool), bool(ok), str(detail)[:80])
 
     def set_badge(self, which: str, text: str, color: str = "#00ff88"):
         """Thread-safe badge update: which in {'core', 'bridge', 'model'}."""
-        self._win._badge_sig.emit(which, text, color)
+        self._emit("_badge_sig", which, text, color)
 
     def show_offer(self, title: str, text: str):
         """Thread-safe: show a suggestion card with YES/NO in the right panel."""
-        self._win._offer_sig.emit(title, text)
+        self._emit("_offer_sig", title, text)
 
     def hide_offer(self):
-        self._win._offer_hide.emit()
+        self._emit("_offer_hide")
 
     # ── interview copilot window (thread-safe) ──
 
     def interview_open(self):
-        self._win._iv_ctl.emit("open")
+        self._emit("_iv_ctl", "open")
 
     def interview_close(self):
-        self._win._iv_ctl.emit("close")
+        self._emit("_iv_ctl", "close")
 
     def interview_add(self, kind: str, text: str):
         """kind: speech | trans | answer | sys"""
-        self._win._iv_sig.emit(kind, text)
+        self._emit("_iv_sig", kind, text)
 
     def select_region(self, on_done):
         """Thread-safe: fullscreen drag-select. on_done((x,y,w,h) | None)
         is called off the UI thread."""
+        if not self._alive():
+            return
         self._win._region_cb = on_done
-        self._win._region_sig.emit()
+        self._emit("_region_sig")
 
     # ── radial option picker (gesture / mouse driven) ──
     def show_option_picker(self, title: str, options: list, on_done):
         """on_done(choice | None) is called off the UI thread."""
+        if not self._alive():
+            return
         self._win._picker_cb = on_done
-        self._win._picker_sig.emit(title, list(options))
+        self._emit("_picker_sig", title, list(options))
 
     def picker_visible(self) -> bool:
-        return self._win._picker.isVisible()
+        if not self._alive():
+            return False
+        try:
+            return self._win._picker.isVisible()
+        except RuntimeError:
+            return False
 
     def picker_move(self, delta: int = 1):
         self._win._picker_ctl.emit("move", delta)
