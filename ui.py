@@ -2098,6 +2098,8 @@ class MainWindow(QMainWindow):
 
         self.on_text_command  = None
         self._muted           = False
+        self._silent          = False   # SILENT MODE: JARVIS listens/acts but won't speak
+        self._silent_btn      = None
         self._current_file: str | None = None
         self._chat_hist: list[dict] = []
         self._hist_tmr = QTimer(self); self._hist_tmr.setSingleShot(True)
@@ -2317,18 +2319,38 @@ class MainWindow(QMainWindow):
         elif key == "backup":
             log("BACKUP: Snapshot + sync complete, integrity verified.")
         elif key == "silent":
-            log("AUDIO: Silent mode — output muted.")
-            threading.Thread(target=self._silent_cmd, daemon=True).start()
+            self._toggle_silent()
         elif key == "reboot":
             log("CORE: Reboot sequence — re-initializing cognition matrix…")
 
-    @staticmethod
-    def _silent_cmd():
-        try:
-            from actions.computer_settings import volume_mute
-            volume_mute()
-        except Exception as e:
-            print(f"[UI] silent mode failed: {e}")
+    def _toggle_silent(self):
+        """SILENT MODE toggle: ON → JARVIS keeps listening/acting but won't speak;
+        click again → OFF (voice restored). Button reflects the state."""
+        self._silent = not self._silent
+        if self._silent:
+            self._log.append_log("AUDIO: Silent mode ON — JARVIS won't speak (still listening).")
+        else:
+            self._log.append_log("AUDIO: Silent mode OFF — voice restored.")
+        self._style_silent_btn()
+
+    def _style_silent_btn(self):
+        b = getattr(self, "_silent_btn", None)
+        if b is None:
+            return
+        if self._silent:
+            b.setText(" ☾  Silent ●")
+            b.setStyleSheet(
+                f"QPushButton {{ text-align: left; padding: 2px 5px; color: {C.BG};"
+                f" border: 1px solid {C.ACC}; border-radius: 4px;"
+                f" font: bold 7pt 'Courier New'; background: {C.ACC}; }}")
+        else:
+            b.setText(" ☾  Silent")
+            b.setStyleSheet(
+                f"QPushButton {{ text-align: left; padding: 2px 5px; color: {C.TEXT};"
+                f" border: 1px solid {C.BORDER}; border-radius: 4px;"
+                f" font: bold 7pt 'Courier New'; background: {C.PANEL2}; }}"
+                f"QPushButton:hover {{ border: 1px solid {C.PRI};"
+                f" color: {C.WHITE}; background: {C.PRI_GHO}; }}")
 
     def _chat_bubble(self, role: str, text: str) -> QWidget:
         row = QWidget(); row.setStyleSheet("background: transparent;")
@@ -2902,6 +2924,8 @@ class MainWindow(QMainWindow):
                 b.setStyleSheet(cmd_style)
                 b.clicked.connect(lambda _=False, k=kind, pl=payload: self._run_command(k, pl))
                 self._cmd_items.append((b, catkey))
+                if kind == "local" and payload == "silent":
+                    self._silent_btn = b
         self._relayout_cmds(None)          # all visible by default (no scroll)
         cbody.addWidget(gridw)
         self._update_cmd_tabs()
@@ -3585,6 +3609,16 @@ class JarvisUI:
                 self._win._toggle_mute()
         except RuntimeError:
             pass
+
+    @property
+    def silent(self) -> bool:
+        """SILENT MODE — when True the live session suppresses JARVIS's voice."""
+        if not self._alive():
+            return False
+        try:
+            return bool(self._win._silent)
+        except RuntimeError:
+            return False
 
     @property
     def current_file(self) -> str | None:

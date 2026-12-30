@@ -982,6 +982,7 @@ class JarvisLive:
         self._is_speaking   = False
         self._speaking_lock = threading.Lock()
         self._resume_handle = None
+        self._silence_turn  = False   # drop the rest of this turn's audio (stop word)
         # echo control: True when output is built-in speakers (his voice
         # leaks into the mic). Refreshed when a speaking turn begins.
         self._echo_risk        = True
@@ -1023,6 +1024,30 @@ class JarvisLive:
                     self._was_awake     = False
         except Exception as e:
             print(f"[WakeWord] init failed: {e}")
+
+    # "Make him stop" phrases — English / Arabic / Tunisian, many spellings.
+    _STOP_PHRASES = (
+        "shut up", "shutup", "shut app", "sharap", "sharup", "shurup",
+        "stop talking", "stop it", "be quiet", "quiet",
+        "oskot", "oskout", "osko", "uskut", "uskout", "skout",
+        "saker famek", "sakker famek", "saker famak", "sakar famek",
+        "saker fomek", "saker fommek", "skar famek",
+        "ochh", "ochhh", "och", "okhrss", "okhroj",
+        "أسكت", "اسكت", "اصمت", "سكر فمك", "سكّر فمك", "اوقف", "خلاص",
+    )
+
+    def _is_stop_phrase(self, text: str) -> bool:
+        t = (text or "").strip().lower()
+        if not t:
+            return False
+        # match whole-ish tokens so normal speech ("don't stop the music") is safe
+        for p in self._STOP_PHRASES:
+            if p in t:
+                # for very short/ambiguous ones, require the utterance to be mostly that
+                if len(p) <= 5 and len(t) > len(p) + 10:
+                    continue
+                return True
+        return False
 
     def _is_awake(self) -> bool:
         return self._wake_detector is None or time.time() < self._awake_until
@@ -1895,8 +1920,9 @@ class JarvisLive:
                               f"(time left: {go_away.time_left})")
 
                     if response.data:
-                        self.audio_in_queue.put_nowait(response.data)
-                        self._extend_awake(30)   # he's mid-answer — stay awake
+                        if not self._silence_turn:   # dropped after a stop phrase
+                            self.audio_in_queue.put_nowait(response.data)
+                            self._extend_awake(30)   # he's mid-answer — stay awake
 
                     if response.server_content:
                         sc = response.server_content
@@ -1916,6 +1942,7 @@ class JarvisLive:
                                     break
                             self.set_speaking(False)
                             out_buf = []
+                            self._silence_turn = False
                             print(f"[JARVIS] 🤫 Interrupted — flushed {flushed} audio chunks")
 
                         if sc.output_transcription and sc.output_transcription.text:
@@ -1928,9 +1955,27 @@ class JarvisLive:
                             txt = sc.input_transcription.text.strip()
                             if txt:
                                 in_buf.append(txt)
+                                # "shut up / oskot / saker famek / ochh …" WHILE he's
+                                # talking → go silent instantly (drop the rest of the turn)
+                                with self._speaking_lock:
+                                    sp = self._is_speaking
+                                if sp and self._is_stop_phrase(" ".join(in_buf)):
+                                    self._silence_turn = True
+                                    flushed = 0
+                                    while not self.audio_in_queue.empty():
+                                        try:
+                                            self.audio_in_queue.get_nowait(); flushed += 1
+                                        except asyncio.QueueEmpty:
+                                            break
+                                    self.set_speaking(False)
+                                    out_buf = []
+                                    in_buf = []
+                                    print(f"[JARVIS] 🤫 Stop phrase — silenced "
+                                          f"({flushed} chunks dropped)")
 
                         if sc.turn_complete:
                             self.set_speaking(False)
+                            self._silence_turn = False   # next turn speaks normally
 
                             full_in = " ".join(in_buf).strip()
                             if full_in:
@@ -1999,6 +2044,15 @@ class JarvisLive:
         try:
             while True:
                 chunk = await self.audio_in_queue.get()
+
+                # SILENT MODE (toggled from the HUD) — JARVIS keeps listening and
+                # running tools, but his voice is suppressed.
+                try:
+                    if self.ui.silent:
+                        self.set_speaking(False)
+                        continue
+                except Exception:
+                    pass
 
                 # single-voice rule: while the vision module is speaking,
                 # the main session's audio is dropped so the two Gemini
