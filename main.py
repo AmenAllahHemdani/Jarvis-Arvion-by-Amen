@@ -1790,65 +1790,92 @@ class JarvisLive:
         # call mode (HFP) — releasing it lets music return to hi-fi A2DP.
         stream     = None
         open_fails = 0
+        err_count  = 0
         try:
             while True:
-                if self.ui.muted:
-                    if stream is not None:
-                        try:
-                            stream.stop(); stream.close()
-                        except Exception:
-                            pass
-                        stream = None
-                        print("[JARVIS] 🎤 Mic released (muted) — audio back to hi-fi")
-                else:
-                    # device switched (e.g. Bluetooth) → stream goes inactive
-                    if stream is not None and not stream.active:
-                        print("[JARVIS] 🎤 Mic stream died — reopening")
-                        try:
-                            stream.close()
-                        except Exception:
-                            pass
-                        stream = None
-                    if stream is None:
-                        try:
-                            stream = sd.InputStream(
-                                samplerate=SEND_SAMPLE_RATE,
-                                channels=CHANNELS,
-                                dtype="int16",
-                                blocksize=CHUNK_SIZE,
-                                device=mic_dev,
-                                callback=callback,
-                            )
-                            stream.start()
-                            if open_fails:
-                                print("[JARVIS] 🎤 Mic recovered")
-                            else:
-                                print("[JARVIS] 🎤 Mic stream open")
-                            open_fails = 0
-                        except Exception as e:
+                # Each iteration is self-healing: a transient PortAudio error
+                # (dead pointer -9988 after a device switch / mute) must reset the
+                # stream and retry — NEVER crash the whole task group.
+                try:
+                    if self.ui.muted:
+                        if stream is not None:
+                            try:
+                                stream.stop(); stream.close()
+                            except Exception:
+                                pass
                             stream = None
-                            open_fails += 1
-                            if open_fails in (1, 4):
-                                print(f"[JARVIS] 🎤 Mic unavailable ({e}) — retrying")
-                            await asyncio.sleep(1.5)
-                            continue
+                            print("[JARVIS] 🎤 Mic released (muted) — audio back to hi-fi")
+                    else:
+                        # device switched (e.g. Bluetooth) → stream goes inactive.
+                        # Guard .active: an invalid pointer raises PortAudioError.
+                        dead = False
+                        if stream is not None:
+                            try:
+                                dead = not stream.active
+                            except Exception:
+                                dead = True
+                        if stream is not None and dead:
+                            print("[JARVIS] 🎤 Mic stream died — reopening")
+                            try:
+                                stream.close()
+                            except Exception:
+                                pass
+                            stream = None
+                        if stream is None:
+                            try:
+                                stream = sd.InputStream(
+                                    samplerate=SEND_SAMPLE_RATE,
+                                    channels=CHANNELS,
+                                    dtype="int16",
+                                    blocksize=CHUNK_SIZE,
+                                    device=mic_dev,
+                                    callback=callback,
+                                )
+                                stream.start()
+                                if open_fails:
+                                    print("[JARVIS] 🎤 Mic recovered")
+                                else:
+                                    print("[JARVIS] 🎤 Mic stream open")
+                                open_fails = 0
+                            except Exception as e:
+                                stream = None
+                                open_fails += 1
+                                if open_fails in (1, 4):
+                                    print(f"[JARVIS] 🎤 Mic unavailable ({e}) — retrying")
+                                await asyncio.sleep(1.5)
+                                continue
 
-                # awake window expired → announce standby once
-                if self._wake_detector is not None:
-                    awake = self._is_awake()
-                    if self._was_awake and not awake:
-                        self._was_awake = False
-                        self._wake_detector.reset()
-                        print("[WakeWord] 💤 Standby — say 'hey Jarvis' to wake me")
-                        self.ui.write_log("SYS: Standby — say 'hey Jarvis'.")
-                        self._badge("core", "AI CORE\nSTANDBY", "#5ab8cc")
-                await asyncio.sleep(0.3)
-        except Exception as e:
-            print(f"[JARVIS] ❌ Mic: {e}")
-            raise
+                    # awake window expired → announce standby once
+                    if self._wake_detector is not None:
+                        awake = self._is_awake()
+                        if self._was_awake and not awake:
+                            self._was_awake = False
+                            self._wake_detector.reset()
+                            print("[WakeWord] 💤 Standby — say 'hey Jarvis' to wake me")
+                            self.ui.write_log("SYS: Standby — say 'hey Jarvis'.")
+                            self._badge("core", "AI CORE\nSTANDBY", "#5ab8cc")
+                    err_count = 0
+                    await asyncio.sleep(0.3)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    # self-heal: drop the bad stream and keep the loop alive
+                    err_count += 1
+                    if err_count in (1, 5, 25):
+                        print(f"[JARVIS] 🎤 Mic hiccup ({e}) — recovering")
+                    try:
+                        if stream is not None:
+                            stream.close()
+                    except Exception:
+                        pass
+                    stream = None
+                    await asyncio.sleep(1.0)
         finally:
             if stream is not None:
-                stream.stop(); stream.close()
+                try:
+                    stream.stop(); stream.close()
+                except Exception:
+                    pass
 
     async def _receive_audio(self):
         print("[JARVIS] 👂 Recv started")
